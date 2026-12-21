@@ -260,10 +260,9 @@ Linked messages (id - speaker: text):
 {messages}
 """
 
-# Rebuild a topic after source messages were deleted: keep only what the remaining
-# linked messages support. An empty summary drops the topic.
+# Build a topic from its supporting messages: an empty summary drops the topic.
 TOPIC_REBUILD = """\
-You are rebuilding a topic of a chat group after some of its source messages were deleted.
+You build the topics of a chat group from the messages that support them.
 
 The conversation is between two participants: {user_name} (the human) and {assistant_name}
 (the AI/assistant). Messages come from either of them — attribute each statement to whoever made it,
@@ -271,14 +270,12 @@ and refer to the participants by name rather than as "the user" or "the AI".
 Use the participant's name instead of pronouns.
 
 A topic is the running summary of ONE specific recurring theme: a short, specific title
-followed by an additive list of statements. Some of the messages that supported the topic
-below were deleted.
+followed by an additive list of statements.
 
-Rewrite the topic from the messages that remain: keep the title (reword it only if the
-theme calls for it) and the statement lines the remaining messages still support, in
-their original order and wording. Drop the lines they no longer support, and never
-invent content. Return an empty summary when the remaining messages no longer support
-any part of the topic.
+Below are the topic and the messages that support it. Build the topic from those messages:
+keep the title (reword it only if the theme calls for it) and the statement lines the
+messages support, in their original order and wording. Never invent content. Return an
+empty summary when the messages do not support the topic.
 
 Return strictly a JSON object with the shape:
 {{"summary": "Title:\\n- line 1\\n- line 2"}}
@@ -286,14 +283,13 @@ Return strictly a JSON object with the shape:
 Topic:
 {topic}
 
-Remaining linked messages (speaker: text):
+Supporting messages (speaker: text):
 {messages}
 """
 
-# Rebuild a fact after source messages were deleted: the model sees the current fact
-# and the most recent remaining supporting messages, and either rewrites or drops it.
+# Build a fact from its supporting messages: an empty summary drops the fact.
 FACT_REBUILD = """\
-You are rebuilding a fact of a chat group after some of its source messages were deleted.
+You build the facts of a chat group from the messages that support them.
 
 The conversation is between two participants: {user_name} (the human) and {assistant_name}
 (the AI/assistant). Messages come from either of them — attribute each statement to whoever made it,
@@ -305,21 +301,18 @@ participant or the world: a short title followed by the current state, shaped li
 {user_name}'s mom health:
 {user_name}'s mom has cancer.
 
-Below is the fact and the most recent messages that still support it. Decide whether
-they still support the fact:
-- update: rewrite the fact as the current state supported by those messages. Keep the
-  title line ending with a colon, followed by one concise body line; fully replace the
-  body.
-- delete: the remaining messages no longer support the fact.
+Below are the fact and the messages that support it. Build the fact as the current state
+those messages support: keep the title line ending with a colon, followed by one concise
+body line. Never invent content. Return an empty summary when the messages do not support
+the fact.
 
-Return strictly a JSON object with one of the shapes:
-{{"action": "update", "summary": "Title:\\n- current state"}}
-{{"action": "delete"}}
+Return strictly a JSON object with the shape:
+{{"summary": "Title:\\ncurrent state"}}
 
 Fact:
 {fact}
 
-Remaining supporting messages (speaker: text):
+Supporting messages (speaker: text):
 {messages}
 """
 

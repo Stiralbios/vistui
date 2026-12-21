@@ -163,7 +163,7 @@ class MemoryRegenerationPipeline:
         members: list[MessageDO],
     ) -> str:
         """Ask the chat model for the fact text supported by the most recent remaining
-        messages; a delete action (or an empty summary) drops the fact."""
+        messages; an empty summary drops the fact."""
         template = chatgroup.prompts.get("fact_rebuild") or ChatGroupPrompts().fact_rebuild
         user_name, assistant_name = participant_names(chatgroup)
         response = await _chat_json_plain(
@@ -181,13 +181,6 @@ class MemoryRegenerationPipeline:
             ],
             task="fact_rebuild",
         )
-        if not isinstance(response, dict):
-            raise ValueError(f"fact_rebuild response is not an object: {response}")
-        action = str(response.get("action", "")).lower()
-        if action == "delete":
-            return ""
-        if action != "update":
-            raise ValueError(f"fact_rebuild response has an unknown action: {response}")
         return _summary_text(response, "fact_rebuild")
 
 

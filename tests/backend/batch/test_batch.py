@@ -1554,7 +1554,7 @@ async def test_regeneration_rebuilds_stale_fact_from_three_most_recent_messages(
     with patch.object(
         Provider,
         "chat",
-        _rebuild_chat({"fact_rebuild": '{"action": "update", "summary": "Mom health:\\n- back home"}'}, calls),
+        _rebuild_chat({"fact_rebuild": '{"summary": "Mom health:\\nback home"}'}, calls),
     ):
         assert await MemoryRegenerationPipeline.run_round(Provider(), limit=5) == 1
 
@@ -1567,20 +1567,20 @@ async def test_regeneration_rebuilds_stale_fact_from_three_most_recent_messages(
     async with get_async_sessionmaker()() as session, session.begin():
         rebuilt = await session.get(FactDO, fact.id)
         assert rebuilt is not None
-        assert rebuilt.full_text == "Mom health:\n- back home"
+        assert rebuilt.full_text == "Mom health:\nback home"
         assert rebuilt.stale_at is None
         assert rebuilt.salience_score is None
 
 
 async def test_regeneration_removes_stale_fact_the_model_drops():
-    """The rebuild prompt may answer delete when the remaining messages no longer
-    support the fact: the fact is removed."""
+    """The rebuild prompt answers an empty summary when the remaining messages no
+    longer support the fact: the fact is removed."""
     async with get_async_sessionmaker()() as session, session.begin():
         chatgroup, chat = await _make_test_chat(session)
         member = await _add_message(session, chat.id, "Unrelated chatter")
         fact = await _add_stale_fact(session, chatgroup.id, [member])
 
-    with patch.object(Provider, "chat", _rebuild_chat({"fact_rebuild": '{"action": "delete"}'}, [])):
+    with patch.object(Provider, "chat", _rebuild_chat({"fact_rebuild": '{"summary": ""}'}, [])):
         assert await MemoryRegenerationPipeline.run_round(Provider(), limit=5) == 1
 
     async with get_async_sessionmaker()() as session, session.begin():

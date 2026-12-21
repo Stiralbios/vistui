@@ -233,8 +233,8 @@ longer exists or no longer matches the source. The write marks every linked obje
      the title and the lines those messages still support and drops the rest. A topic with no
      remaining message, or whose text nothing supports any more, is deleted.
    - **fact** — the `fact_rebuild` prompt over the 3 most recent remaining linked messages (a
-     fact states the current truth, so only the latest evidence matters). The model may answer
-     `delete` when they no longer support the fact, as is a fact with no remaining message.
+     fact states the current truth, so only the latest evidence matters). An empty summary drops
+     the fact, as does a fact with no remaining message.
 
 3. Rewrite the text, bump `edited_at`, recompute the embedding synchronously, clear
    `salience_score` for the salience stage, and clear `stale_at` — all in the same transaction.

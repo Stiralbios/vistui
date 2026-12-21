@@ -161,8 +161,8 @@ class Provider:
 | `event_summary` | the event's full member list, oldest first (`{messages}`), each message rendered as `Name (role)` using the chatgroup's participant names (system messages as `system`). Always rebuilt from the sources, never from the previous summary. |
 | `topic_candidate` | existing topic summaries, the new message rendered as `Name (role)`, `max_topics_per_message`, and the participant names (`config.user_name`/`config.assistant_name`, generic fallbacks when unset). |
 | `fact_candidate` | existing fact summaries, the new message rendered as `Name (role)`, `max_facts_per_message`, and the participant names. |
-| `topic_rebuild` | the stale topic text and its remaining linked messages (oldest first, `Name (role)` speakers) after a message deletion/edit; returns the rebuilt topic text; an empty summary drops the topic. |
-| `fact_rebuild` | the stale fact text and its 3 most recent remaining linked messages; returns an `update` with the full fact text or a `delete` action. |
+| `topic_rebuild` | the topic and its supporting messages (oldest first, `Name (role)` speakers); returns the topic text, an empty summary dropping the topic. |
+| `fact_rebuild` | the fact and its 3 most recent supporting messages; returns the fact text, an empty summary dropping the fact. |
 
 ## Decision call semantics
 
