@@ -1,0 +1,61 @@
+# Production example: the API image plus ParadeDB (PostgreSQL with pg_search and
+# pgvector). Commands are run from the repository root:
+#
+#   cp deployments/.env.example deployments/.env    # fill in the secrets
+#   docker compose -f deployments/docker-compose.prod.yml up -d --build
+#   docker compose -f deployments/docker-compose.prod.yml logs -f vistui_api
+#
+# docker compose reads deployments/.env automatically. The API container applies
+# Alembic migrations on startup, then serves on port 8000.
+name: vistui
+
+services:
+  vistui_db:
+    image: paradedb/paradedb:pg18
+    container_name: vistui_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: vistui
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deployments/.env}
+      POSTGRES_DB: vistui
+    volumes:
+      - vistui_db_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h localhost -p 5432 -U vistui -d vistui"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  vistui_api:
+    build:
+      context: ..
+      dockerfile: deployments/Dockerfile
+    image: vistui:latest
+    container_name: vistui_api
+    restart: unless-stopped
+    environment:
+      APP_ENVIRONMENT: PROD
+      # The app's async driver; URL-encode the password if it contains reserved
+      # characters (@ : / ? #).
+      VISTUI_DATABASE_URL: postgresql+psycopg_async://vistui:${POSTGRES_PASSWORD}@vistui_db:5432/vistui
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?set JWT_SECRET_KEY in deployments/.env}
+      # The first user is created at startup when the email does not exist yet:
+      # there is no public registration endpoint.
+      DEFAULT_EMAIL: ${DEFAULT_EMAIL:?set DEFAULT_EMAIL in deployments/.env}
+      DEFAULT_PASSWORD: ${DEFAULT_PASSWORD:?set DEFAULT_PASSWORD in deployments/.env}
+      VISTUI_SETTINGS_FILE: /config/settings.yaml
+      VISTUI_LOG_LEVEL: ${VISTUI_LOG_LEVEL:-INFO}
+      # API keys referenced by `api_key_env` in settings.yaml.
+      GOMODEL_TOKEN: ${GOMODEL_TOKEN:-}
+    volumes:
+      # Read-only provider/model configuration. Without the file the app falls back
+      # to the legacy VISTUI_LLM_* environment variables.
+      - ../settings.yaml:/config/settings.yaml:ro
+    ports:
+      - "${VISTUI_API_PORT:-8000}:8000"
+    depends_on:
+      vistui_db:
+        condition: service_healthy
+
+volumes:
+  vistui_db_data:

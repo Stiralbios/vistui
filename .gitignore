@@ -156,6 +156,9 @@ venv/
 ENV/
 env.bak/
 venv.bak/
+# Production secrets for deployments/docker-compose.prod.yml; the committed
+template is deployments/.env.example.
+deployments/.env
 
 # Spyder project settings
 .spyderproject

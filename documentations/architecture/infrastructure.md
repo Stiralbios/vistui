@@ -129,39 +129,31 @@ Vistui runs as a single Python process. APScheduler is embedded in the same proc
 
 ### Docker Compose (recommended for self-hosters)
 
-```yaml
-services:
-  db:
-    image: paradedb/paradedb:16
-    environment:
-      POSTGRES_USER: vistui
-      POSTGRES_PASSWORD: ${VISTUI_DB_PASSWORD}
-      POSTGRES_DB: vistui
-    volumes:
-      - vistui_db:/var/lib/postgresql/data
+`deployments/docker-compose.prod.yml` runs the API next to ParadeDB (PostgreSQL with
+`pg_search` and `pgvector`). The supporting files:
 
-  app:
-    build: .
-    environment:
-      VISTUI_DATABASE_URL: postgresql://vistui:${VISTUI_DB_PASSWORD}@db:5432/vistui
-      VISTUI_SETTINGS_FILE: /config/settings.yaml
-      OLLAMA_API_KEY: ${OLLAMA_API_KEY:-}
-      REMOTE_API_KEY: ${REMOTE_API_KEY}
-    volumes:
-      - ./settings.yaml:/config/settings.yaml:ro
-    ports:
-      - "8000:8000"
-    depends_on:
-      - db
+- `deployments/Dockerfile` builds the image from `uv.lock` (`uv sync --frozen`), ships
+  only runtime dependencies, and runs as a non-root user.
+- `deployments/docker-entrypoint.sh` applies Alembic migrations, then serves
+  `uvicorn backend.main:app` on port 8000.
+- `deployments/.env.example` lists the secrets (`POSTGRES_PASSWORD`, `JWT_SECRET_KEY`,
+  `DEFAULT_EMAIL`, `DEFAULT_PASSWORD`) and the provider API keys referenced by
+  `settings.yaml`; `docker compose` reads the copied file automatically.
+- `settings.yaml` is mounted read-only at `/config/settings.yaml`. Without it the app
+  falls back to the legacy `VISTUI_LLM_*` environment variables.
 
-volumes:
-  vistui_db:
+The database URL uses the async driver: `postgresql+psycopg_async://…`.
+
+```sh
+cp deployments/.env.example deployments/.env    # fill in the secrets
+docker compose -f deployments/docker-compose.prod.yml up -d --build
 ```
 
 ### Migrations
 
 - Managed with Alembic.
-- Run as part of container startup or as a separate init container.
+- The container entrypoint runs `alembic upgrade head` on every start, so a restart
+  only applies pending revisions.
 
 ## Development environment
 
@@ -192,10 +184,11 @@ volumes:
 ## Open questions
 
 - Should we provide a pure-Postgres fallback without `pg_search` for users who cannot install extensions?
-- Should migrations be auto-applied on startup or require a manual step?
 - Should the application support running the API and batch worker as separate processes for heavier deployments?
 
 ## Changelog
 
 - 2026-07-11: Initial infrastructure specification derived from `startingpoint.md` and discussion.
 - 2026-07-11: Applied feedback: frontend terminology, batch worker now includes embedding/salience jobs.
+- 2026-12-21: Production Docker image and compose example (`deployments/Dockerfile`,
+  `deployments/docker-compose.prod.yml`); migrations run from the container entrypoint.

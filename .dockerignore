@@ -1,0 +1,25 @@
+# Build context excludes: only pyproject.toml, uv.lock, sources/, alembic.ini,
+# migrations/ and deployments/docker-entrypoint.sh are copied into the image.
+.git
+.gitignore
+.github
+.venv
+.env
+.env.*
+.pytest_cache
+.ruff_cache
+.mypy_cache
+__pycache__
+*.py[cod]
+*.egg-info
+settings.yaml
+tests
+plan
+documentations
+demo_local
+devconfigs
+devbox.json
+devbox.lock
+.envrc
+deployments/docker-compose*.yml
+deployments/.env
