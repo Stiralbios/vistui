@@ -191,7 +191,7 @@ async def _search_events(
     bm25_rows = (
         await session.execute(
             select(EventDO.id, func.pdb.score(EventDO.full_text))
-            .where(parse(EventDO.full_text, bm25_q), EventDO.chat_id.in_(chat_ids))
+            .where(parse(EventDO.full_text, bm25_q), EventDO.chat_id.in_(chat_ids), EventDO.stale_at.is_(None))
             .order_by(func.pdb.score(EventDO.full_text).desc())
             .limit(_CANDIDATE_LIMIT)
         )
@@ -201,7 +201,7 @@ async def _search_events(
     vector_rows = (
         await session.execute(
             select(EventDO.id, cosine_distance(EventDO.embedding, query_vec).cast(Float))
-            .where(EventDO.embedding.is_not(None), EventDO.chat_id.in_(chat_ids))
+            .where(EventDO.embedding.is_not(None), EventDO.chat_id.in_(chat_ids), EventDO.stale_at.is_(None))
             .order_by(cosine_distance(EventDO.embedding, query_vec))
             .limit(_CANDIDATE_LIMIT)
         )
@@ -226,8 +226,9 @@ async def _search_topics(
             .where(
                 parse(TopicDO.full_text, bm25_q),
                 TopicDO.chatgroup_id == chatgroup.id,
-                # Retired topics never surface in retrieval.
+                # Retired and stale topics never surface in retrieval.
                 TopicDO.deleted_at.is_(None),
+                TopicDO.stale_at.is_(None),
             )
             .order_by(func.pdb.score(TopicDO.full_text).desc())
             .limit(_CANDIDATE_LIMIT)
@@ -242,6 +243,7 @@ async def _search_topics(
                 TopicDO.embedding.is_not(None),
                 TopicDO.chatgroup_id == chatgroup.id,
                 TopicDO.deleted_at.is_(None),
+                TopicDO.stale_at.is_(None),
             )
             .order_by(cosine_distance(TopicDO.embedding, query_vec))
             .limit(_CANDIDATE_LIMIT)
@@ -264,7 +266,7 @@ async def _search_facts(
     bm25_rows = (
         await session.execute(
             select(FactDO.id, func.pdb.score(FactDO.full_text))
-            .where(parse(FactDO.full_text, bm25_q), FactDO.chatgroup_id == chatgroup.id)
+            .where(parse(FactDO.full_text, bm25_q), FactDO.chatgroup_id == chatgroup.id, FactDO.stale_at.is_(None))
             .order_by(func.pdb.score(FactDO.full_text).desc())
             .limit(_CANDIDATE_LIMIT)
         )
@@ -274,7 +276,7 @@ async def _search_facts(
     vector_rows = (
         await session.execute(
             select(FactDO.id, cosine_distance(FactDO.embedding, query_vec).cast(Float))
-            .where(FactDO.embedding.is_not(None), FactDO.chatgroup_id == chatgroup.id)
+            .where(FactDO.embedding.is_not(None), FactDO.chatgroup_id == chatgroup.id, FactDO.stale_at.is_(None))
             .order_by(cosine_distance(FactDO.embedding, query_vec))
             .limit(_CANDIDATE_LIMIT)
         )

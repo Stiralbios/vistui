@@ -23,7 +23,8 @@ Only the **salience pipeline** is still a standalone batch stage. Embeddings are
 ## Non-goals
 
 - Real-time memory updates.
-- Re-processing edited messages after they have been consolidated.
+- Replaying the whole history after an edit or a deletion: the affected memory is rebuilt
+  from the messages that remain, not re-derived from scratch.
 - Cross-ChatGroup consolidation.
 
 ## Timing and triggers
@@ -62,6 +63,11 @@ consolidation flags plus retry metadata:
   "last_failure_at": null
 }
 ```
+
+Memory objects carry an independent invalidation marker: `stale_at` on events, topics and
+facts. It is set in the same transaction as the write that invalidated the object — deleting a
+message, or editing its `full_text` — and cleared by the regeneration stage once the object is
+rebuilt. Stale objects are excluded from search, candidate pools and the memory-salience queue.
 
 Rules:
 
@@ -208,6 +214,37 @@ Mark the message as `fact = done`.
 
 A fact is rewritten in place when the underlying truth changes (e.g., "Mom is sick" → "Mom is on vacation").
 
+### Memory regeneration pipeline
+
+**Scope:** batch, across events, topics and facts.
+
+Deleting a message (any message, not only the newest) or changing its `full_text` invalidates
+the memory built from it: an event summary, a topic body or a fact may mention content that no
+longer exists or no longer matches the source. The write marks every linked object stale (see
+[data-model.md](data-model.md)); this stage rebuilds them from the messages that remain.
+
+1. Select the oldest stale objects of each kind — up to `VISTUI_BATCH_REGENERATION_LIMIT` events,
+   then topics, then facts per round (5 by default), one object per transaction.
+2. Rebuild the text from the current rows (never from the stale text):
+
+   - **event** — the `event_summary` prompt over all its remaining linked messages. An event
+     whose last supporting message is gone is deleted.
+   - **topic** — the `topic_rebuild` prompt over all its remaining linked messages, which keeps
+     the title and the lines those messages still support and drops the rest. A topic with no
+     remaining message, or whose text nothing supports any more, is deleted.
+   - **fact** — the `fact_rebuild` prompt over the 3 most recent remaining linked messages (a
+     fact states the current truth, so only the latest evidence matters). The model may answer
+     `delete` when they no longer support the fact, as is a fact with no remaining message.
+
+3. Rewrite the text, bump `edited_at`, recompute the embedding synchronously, clear
+   `salience_score` for the salience stage, and clear `stale_at` — all in the same transaction.
+   A failure rolls the transaction back, so the object stays stale and later rounds retry it for
+   free.
+
+The `event` pipeline still repairs a stale last event when it extends it: `_rewrite_event`
+rebuilds the summary from the full member list and clears the marker. Stale topics and facts are
+not offered as candidate pools, so an edited message never appends to outdated text.
+
 ## Topic consolidation job
 
 **Scope:** per Topic, in its own transaction and on its own schedule.
@@ -263,19 +300,22 @@ earlier of the two) and soft-deletes both sources.
 
 The worker operates in rounds:
 
-1. Run the salience batch stage once, in its own transaction: message salience (up to
+1. Run the memory regeneration stage once: rebuild up to
+   `VISTUI_BATCH_REGENERATION_LIMIT` stale events, topics and facts of each kind, so the salience
+   stages below see fresh text.
+2. Run the salience batch stage once, in its own transaction: message salience (up to
    `VISTUI_BATCH_SALIENCE_LIMIT`), then memory-object salience (up to
    `VISTUI_BATCH_MEMORY_SALIENCE_LIMIT` objects). These select on the `salience_score IS
    NULL` column; there is no embedding stage anymore.
-2. Then run the consolidation pipelines in order: `event` (up to
+3. Then run the consolidation pipelines in order: `event` (up to
    `VISTUI_BATCH_EVENT_MESSAGE_LIMIT` messages), `topic`
    (`VISTUI_BATCH_TOPIC_MESSAGE_LIMIT`), `fact` (`VISTUI_BATCH_FACT_MESSAGE_LIMIT`).
    Every stage processes its oldest waiting messages one by one, each message in its
    own transaction. All these limits are configurable through the `VISTUI_BATCH_*`
    environment variables (`backend/settings.py`).
-3. Commit results and state changes after each sub-task.
-4. Check `should_stop`. If true, exit the round.
-5. Repeat.
+4. Commit results and state changes after each sub-task.
+5. Check `should_stop`. If true, exit the round.
+6. Repeat.
 
 This design ensures that:
 
@@ -299,11 +339,20 @@ This design ensures that:
   message `failed` as a safety net; its embedding/salience counterparts stay NULL and
   retry for free.
 
-## Interaction with message edits
+## Interaction with message edits and deletions
 
-- If a message is edited after it has already been processed, its processing flags are **not** reset.
-- This is an accepted limitation due to the difficulty of re-deriving downstream memory.
-- The `protected_message_count` window reduces the chance of editing affecting unprocessed work.
+- Deleting any message splices the `prev_message_id` chain (the following messages point to the
+  deleted one's predecessor) and marks the event/topic/fact it was linked to stale.
+- A `PATCH` that changes `full_text` recomputes the embedding and clears the salience. A message
+  with no linked memory yet has its event/topic/fact flags reset to `waiting`, so the new text is
+  consolidated from scratch; a message already folded into memory keeps its flags done, and the
+  linked memory is marked stale instead (reprocessing it would duplicate it in events, topics and
+  facts).
+- The next batch round rebuilds the stale objects from the current messages. Stale topics and
+  facts are not offered as candidate pools, so the edit never appends to outdated text.
+- Messages inside the protected window normally have no linked memory yet, so editing or deleting
+  one only requeues it; if it was consolidated earlier (the window moved past it and back), its
+  memory is marked stale like any other.
 
 ## Failure handling
 
@@ -312,6 +361,8 @@ This design ensures that:
 | LLM call fails or returns malformed JSON | The message keeps its `waiting` flag with the failure recorded (`retry_count`, `last_failure_at`); the round continues with the next message, later rounds retry it. |
 | Decision call fails or returns a malformed answer | Same: message stays `waiting`, retried next round. |
 | Event rewrite invalidation | Like topic/fact updates: `edited_at` bumped, `embedding` and `salience_score` cleared, the memory stages regenerate them. |
+| Message deleted or edited after consolidation | The linked events/topics/facts are marked stale; the regeneration stage rebuilds them from the remaining messages, or removes those left without a source. |
+| Regeneration LLM call fails | The transaction rolls back: the object stays stale and the next round retries it for free. |
 | Embedding fails during create/update | The whole transaction fails; the object is not committed. The caller receives the error. |
 | Salience fails after LLM succeeds | Save the consolidated object without salience, mark `failed`, retry salience later. |
 | New message arrives | Worker finishes current sub-task, then pauses. |
@@ -357,6 +408,14 @@ Status response:
 
 ## Changelog
 
+- 2026-12-21: Any message can be deleted, and editing any message's `full_text` no longer
+  leaves stale memory behind. Deleting a message splices the `prev_message_id` chain and marks the
+  events/topics/facts it supported stale; editing its `full_text` does the same. A new memory
+  regeneration stage rebuilds stale events from all remaining members (`event_summary`), topics
+  from all remaining members (`topic_rebuild`), and facts from the 3 most recent remaining members
+  (`fact_rebuild`), removing an object left without a source. Stale memory is hidden from search,
+  candidate pools and salience until rebuilt. New per-round setting:
+  `VISTUI_BATCH_REGENERATION_LIMIT` (5).
 - 2026-12-21: Speaker labels are role-aware: the chat prompts attribute each message as
   `Name (role)` (`system` for system messages), and the `salience` and
   `event_boundary` decision states carry the message's `speaker` next to its `role`.

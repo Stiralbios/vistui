@@ -28,6 +28,9 @@ class AppSettings(BaseSettings):
     VISTUI_BATCH_EVENT_MESSAGE_LIMIT: int = 5
     VISTUI_BATCH_TOPIC_MESSAGE_LIMIT: int = 5
     VISTUI_BATCH_FACT_MESSAGE_LIMIT: int = 5
+    # Memory regeneration: after a message deletion, each round rebuilds up to this
+    # many stale events, topics and facts of each kind from the messages that remain.
+    VISTUI_BATCH_REGENERATION_LIMIT: int = 5
     # Topic consolidation job: a topic becomes eligible when its linked-message count
     # AND its body line count both strictly exceed their thresholds; the job processes
     # up to VISTUI_TOPIC_CONSOLIDATION_LIMIT topics per round, one round every

@@ -21,8 +21,10 @@ from backend.chat.models import ChatDO
 from backend.chatgroup.models import ChatGroupDO
 from backend.chatgroup.schemas import ChatGroupConfig
 from backend.event.models import EventDO, EventMessageLinkDO
+from backend.fact.models import FactMessageLinkDO
 from backend.message.constants import ProcessingStatus
 from backend.message.models import MessageDO
+from backend.topic.models import TopicMessageLinkDO
 from sqlalchemy import Boolean, ColumnElement, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -35,6 +37,7 @@ class _HasEmbedding(Protocol):
 
 class _HasSalience(Protocol):
     salience_score: Any
+    stale_at: Any
     created_at: Any
 
 
@@ -196,6 +199,51 @@ class BatchQueries:
         return list(res.scalars().all())
 
     @staticmethod
+    async def get_stale_memory_ids(
+        session: AsyncSession,
+        model: type[Any],
+        limit: int,
+    ) -> list[uuid.UUID]:
+        """Return the ids of the oldest stale objects of the given memory model.
+
+        Stale objects were invalidated by a message deletion and wait for the
+        regeneration stage; retired topics are never regenerated."""
+        stmt = select(model.id).where(model.stale_at.isnot(None))
+        deleted_at = getattr(model, "deleted_at", None)
+        if deleted_at is not None:
+            stmt = stmt.where(deleted_at.is_(None))
+        stmt = stmt.order_by(model.stale_at.asc()).limit(limit)
+        res = await session.execute(stmt)
+        return list(res.scalars().all())
+
+    @staticmethod
+    async def get_topic_messages(session: AsyncSession, topic_id: uuid.UUID) -> list[MessageDO]:
+        """Return a topic's linked messages oldest-first, the sources its text is
+        rebuilt from after a message deletion."""
+        stmt = (
+            select(MessageDO)
+            .join(TopicMessageLinkDO, TopicMessageLinkDO.message_id == MessageDO.id)
+            .where(TopicMessageLinkDO.topic_id == topic_id)
+            .order_by(MessageDO.created_at.asc(), MessageDO.id.asc())
+        )
+        res = await session.execute(stmt)
+        return list(res.scalars().all())
+
+    @staticmethod
+    async def get_recent_fact_messages(session: AsyncSession, fact_id: uuid.UUID, limit: int = 3) -> list[MessageDO]:
+        """Return a fact's most recent linked messages, newest first: a fact states the
+        current truth, so only the latest evidence matters when it is rebuilt."""
+        stmt = (
+            select(MessageDO)
+            .join(FactMessageLinkDO, FactMessageLinkDO.message_id == MessageDO.id)
+            .where(FactMessageLinkDO.fact_id == fact_id)
+            .order_by(MessageDO.created_at.desc(), MessageDO.id.desc())
+            .limit(limit)
+        )
+        res = await session.execute(stmt)
+        return list(res.scalars().all())
+
+    @staticmethod
     async def get_memory_objects_without_embedding(
         session: AsyncSession,
         model: type[T],
@@ -213,7 +261,7 @@ class BatchQueries:
         limit: int,
     ) -> list[S]:
         """Return live objects of the given model whose salience_score column is NULL."""
-        stmt = select(model).where(model.salience_score.is_(None))
+        stmt = select(model).where(model.salience_score.is_(None)).where(model.stale_at.is_(None))
         deleted_at = getattr(model, "deleted_at", None)
         if deleted_at is not None:
             # Soft-deleted objects (retired topics) are never selected for scoring.

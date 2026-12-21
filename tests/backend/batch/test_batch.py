@@ -9,6 +9,7 @@ import pytest
 from backend.batch import BatchWorker, batch_status
 from backend.batch.pipelines import EventPipeline, FactPipeline, TopicPipeline
 from backend.batch.queries import BatchQueries
+from backend.batch.regeneration import MemoryRegenerationPipeline
 from backend.batch.salience import SaliencePipeline, score_memory_objects
 from backend.chat.models import ChatDO
 from backend.chatgroup.models import ChatGroupDO
@@ -1373,3 +1374,214 @@ async def test_candidate_prompts_ask_for_participant_names():
 
     prompt = " ".join(chat_calls[0]["prompt"].split())
     assert "Use the participant's name instead of pronouns." in prompt
+
+
+def _rebuild_chat(contents: dict[str, str], calls: list[dict]):
+    """Return a Provider.chat replacement that answers by task and records each call."""
+
+    async def chat(self, messages, task="default", json_mode=False, **kwargs):
+        prompt = " ".join(message.get("content", "") for message in messages)
+        calls.append({"task": task, "prompt": prompt, "json_mode": json_mode})
+        return contents[task]
+
+    return chat
+
+
+async def _add_stale_event(session, chat_id, members, text: str = "Old event summary"):
+    now = dt.datetime.now(dt.timezone.utc)
+    event = EventDO(
+        chat_id=chat_id,
+        full_text=text,
+        embedding=[0.0] * 768,
+        start_at=members[0].created_at if members else now,
+        end_at=members[-1].created_at if members else now,
+        salience_score=0.5,
+        stale_at=now,
+    )
+    session.add(event)
+    await session.flush()
+    for member in members:
+        session.add(EventMessageLinkDO(event_id=event.id, message_id=member.id))
+    await session.flush()
+    return event
+
+
+async def _add_stale_topic(session, chatgroup_id, members, text: str = "Old topic"):
+    now = dt.datetime.now(dt.timezone.utc)
+    topic = TopicDO(
+        chatgroup_id=chatgroup_id,
+        full_text=text,
+        embedding=[0.0] * 768,
+        start_at=members[0].created_at if members else now,
+        salience_score=0.5,
+        stale_at=now,
+    )
+    session.add(topic)
+    await session.flush()
+    for member in members:
+        session.add(TopicMessageLinkDO(topic_id=topic.id, message_id=member.id))
+    await session.flush()
+    return topic
+
+
+async def _add_stale_fact(session, chatgroup_id, members, text: str = "Old fact"):
+    now = dt.datetime.now(dt.timezone.utc)
+    fact = FactDO(
+        chatgroup_id=chatgroup_id,
+        full_text=text,
+        embedding=[0.0] * 768,
+        start_at=members[0].created_at if members else now,
+        salience_score=0.5,
+        stale_at=now,
+    )
+    session.add(fact)
+    await session.flush()
+    for member in members:
+        session.add(FactMessageLinkDO(fact_id=fact.id, message_id=member.id))
+    await session.flush()
+    return fact
+
+
+async def test_regeneration_rebuilds_stale_event_from_current_messages():
+    """A stale event is summarized again from its remaining members, using their
+    current text (an edit to a member is reflected)."""
+    async with get_async_sessionmaker()() as session, session.begin():
+        _, chat = await _make_test_chat(session)
+        first = await _add_message(session, chat.id, "We hiked to the lake")
+        second = await _add_message(session, chat.id, "We camped there")
+        event = await _add_stale_event(session, chat.id, [first, second])
+        first.full_text = "We hiked to the ridge"
+        await session.flush()
+
+    calls: list[dict] = []
+    with patch.object(Provider, "chat", _rebuild_chat({"event_summary": '{"summary": "Ridge hike and camp"}'}, calls)):
+        assert await MemoryRegenerationPipeline.run_round(Provider(), limit=5) == 1
+
+    assert len(calls) == 1
+    assert calls[0]["task"] == "event_summary"
+    assert "We hiked to the ridge" in calls[0]["prompt"]
+    assert "We hiked to the lake" not in calls[0]["prompt"]
+
+    async with get_async_sessionmaker()() as session, session.begin():
+        rebuilt = await session.get(EventDO, event.id)
+        assert rebuilt is not None
+        assert rebuilt.full_text == "Ridge hike and camp"
+        assert rebuilt.stale_at is None
+        assert rebuilt.salience_score is None
+        assert rebuilt.embedding is not None
+
+
+async def test_regeneration_removes_stale_event_without_remaining_messages():
+    """An event whose last member was deleted has no source left: it is removed
+    instead of being rebuilt."""
+    async with get_async_sessionmaker()() as session, session.begin():
+        _, chat = await _make_test_chat(session)
+        event = await _add_stale_event(session, chat.id, [])
+
+    with patch.object(Provider, "chat", _rebuild_chat({}, [])):
+        assert await MemoryRegenerationPipeline.run_round(Provider(), limit=5) == 1
+
+    async with get_async_sessionmaker()() as session, session.begin():
+        assert await session.get(EventDO, event.id) is None
+
+
+async def test_regeneration_rebuilds_stale_topic_from_remaining_messages():
+    """A stale topic is rewritten from its remaining linked messages, dropping the
+    statements they no longer support."""
+    async with get_async_sessionmaker()() as session, session.begin():
+        chatgroup, chat = await _make_test_chat(session)
+        first = await _add_message(session, chat.id, "We hiked to the lake")
+        second = await _add_message(session, chat.id, "We camped there")
+        topic = await _add_stale_topic(session, chatgroup.id, [first, second])
+
+    calls: list[dict] = []
+    with patch.object(
+        Provider,
+        "chat",
+        _rebuild_chat({"topic_rebuild": '{"summary": "Hiking:\\n- hiked to the lake"}'}, calls),
+    ):
+        assert await MemoryRegenerationPipeline.run_round(Provider(), limit=5) == 1
+
+    assert calls[0]["task"] == "topic_rebuild"
+    assert "We hiked to the lake" in calls[0]["prompt"]
+
+    async with get_async_sessionmaker()() as session, session.begin():
+        rebuilt = await session.get(TopicDO, topic.id)
+        assert rebuilt is not None
+        assert rebuilt.full_text == "Hiking:\n- hiked to the lake"
+        assert rebuilt.stale_at is None
+        assert rebuilt.salience_score is None
+
+
+async def test_regeneration_removes_stale_topic_nothing_supports():
+    """An empty rebuild answer means the remaining messages no longer support the
+    topic: it is removed."""
+    async with get_async_sessionmaker()() as session, session.begin():
+        chatgroup, chat = await _make_test_chat(session)
+        member = await _add_message(session, chat.id, "Unrelated chatter")
+        topic = await _add_stale_topic(session, chatgroup.id, [member])
+
+    with patch.object(Provider, "chat", _rebuild_chat({"topic_rebuild": '{"summary": ""}'}, [])):
+        assert await MemoryRegenerationPipeline.run_round(Provider(), limit=5) == 1
+
+    async with get_async_sessionmaker()() as session, session.begin():
+        assert await session.get(TopicDO, topic.id) is None
+
+
+async def test_regeneration_rebuilds_stale_fact_from_three_most_recent_messages():
+    """A fact states the current truth, so it is rebuilt from its three most recent
+    remaining messages only."""
+    now = dt.datetime.now(dt.timezone.utc)
+    async with get_async_sessionmaker()() as session, session.begin():
+        chatgroup, chat = await _make_test_chat(session)
+        members = [
+            await _add_message(
+                session,
+                chat.id,
+                text,
+                created_at=now - dt.timedelta(hours=hours),
+            )
+            for text, hours in (
+                ("Oldest: mom is sick", 4),
+                ("Mom feels better", 3),
+                ("Mom is on vacation", 2),
+                ("Mom is back home", 1),
+            )
+        ]
+        fact = await _add_stale_fact(session, chatgroup.id, members)
+
+    calls: list[dict] = []
+    with patch.object(
+        Provider,
+        "chat",
+        _rebuild_chat({"fact_rebuild": '{"action": "update", "summary": "Mom health:\\n- back home"}'}, calls),
+    ):
+        assert await MemoryRegenerationPipeline.run_round(Provider(), limit=5) == 1
+
+    prompt = calls[0]["prompt"]
+    assert "Mom is back home" in prompt
+    assert "Mom is on vacation" in prompt
+    assert "Mom feels better" in prompt
+    assert "Oldest: mom is sick" not in prompt
+
+    async with get_async_sessionmaker()() as session, session.begin():
+        rebuilt = await session.get(FactDO, fact.id)
+        assert rebuilt is not None
+        assert rebuilt.full_text == "Mom health:\n- back home"
+        assert rebuilt.stale_at is None
+        assert rebuilt.salience_score is None
+
+
+async def test_regeneration_removes_stale_fact_the_model_drops():
+    """The rebuild prompt may answer delete when the remaining messages no longer
+    support the fact: the fact is removed."""
+    async with get_async_sessionmaker()() as session, session.begin():
+        chatgroup, chat = await _make_test_chat(session)
+        member = await _add_message(session, chat.id, "Unrelated chatter")
+        fact = await _add_stale_fact(session, chatgroup.id, [member])
+
+    with patch.object(Provider, "chat", _rebuild_chat({"fact_rebuild": '{"action": "delete"}'}, [])):
+        assert await MemoryRegenerationPipeline.run_round(Provider(), limit=5) == 1
+
+    async with get_async_sessionmaker()() as session, session.begin():
+        assert await session.get(FactDO, fact.id) is None

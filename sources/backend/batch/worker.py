@@ -6,6 +6,7 @@ from typing import Any
 
 from backend.batch.pipelines import EventPipeline, FactPipeline, TopicPipeline
 from backend.batch.queries import BatchQueries
+from backend.batch.regeneration import MemoryRegenerationPipeline
 from backend.batch.salience import SaliencePipeline, score_memory_objects
 from backend.batch.status import batch_status
 from backend.database import get_async_sessionmaker
@@ -68,6 +69,10 @@ class BatchWorker:
             # Embeddings are computed synchronously when objects are created/edited,
             # so the standalone embedding batch stages are gone.
             pipelines: list[tuple[str, Callable[..., Awaitable[Any]]]] = [
+                (
+                    "memory_regeneration",
+                    partial(MemoryRegenerationPipeline.run_round, limit=settings.VISTUI_BATCH_REGENERATION_LIMIT),
+                ),
                 ("salience", partial(SaliencePipeline.run_round, limit=settings.VISTUI_BATCH_SALIENCE_LIMIT)),
                 (
                     "memory_salience",
@@ -108,7 +113,7 @@ class BatchWorker:
         """Return the id of the next message waiting for this stage (None for the batch
         stages — embeddings and both salience stages — which operate on batches rather
         than a single message)."""
-        if state_key in ("embedding", "memory_embedding", "salience", "memory_salience"):
+        if state_key in ("embedding", "memory_embedding", "salience", "memory_salience", "memory_regeneration"):
             return None
         async with get_async_sessionmaker()() as session, session.begin():
             message = await BatchQueries.get_single_message_with_state(session, state_key)

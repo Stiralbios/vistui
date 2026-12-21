@@ -25,6 +25,9 @@ class TopicDO(Base):
     # Soft-delete marker: split originals and merge sources are archived, never removed.
     deleted_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    # Set when a source message was deleted: the batch regeneration stage rebuilds
+    # the text from the remaining messages, or removes the object when none remain.
+    stale_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), onupdate=func.now())
 
 

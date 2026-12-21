@@ -1,6 +1,7 @@
 import datetime as dt
 import uuid
 
+from backend.batch.staleness import mark_linked_memory_stale
 from backend.database import with_async_session
 from backend.exceptions import MessageNotFoundProblem
 from backend.llm import Provider
@@ -14,7 +15,7 @@ from backend.message.schemas import (
 )
 from backend.utils.embeddings import embed_text
 from pydantic import UUID4
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -61,11 +62,17 @@ class MessageStore:
             # The text field was rewritten: record the write.
             orm_object.edited_at = dt.datetime.now(dt.timezone.utc)
         if text_changed:
-            # The content really changed: recompute its embedding and requeue
-            # everything derived from the text.
+            # The content really changed: recompute the embedding and clear the
+            # salience. The memory built from the old text no longer matches its
+            # source: it is marked stale and rebuilt from the current messages by the
+            # batch regeneration stage.
             orm_object.embedding = await embed_text(orm_object.full_text, provider)
             orm_object.salience_score = None
-            orm_object.processing_state = default_processing_state()
+            if not await mark_linked_memory_stale(session, orm_object.id):
+                # Not consolidated yet: the new text is processed from scratch. When
+                # memory is linked, it is rebuilt from the current text instead —
+                # processing the message again would duplicate it there.
+                orm_object.processing_state = default_processing_state()
         await session.flush()
         await session.refresh(orm_object)
         return MessageInternal.model_validate(orm_object)
@@ -76,6 +83,17 @@ class MessageStore:
         orm_object = await session.get(MessageDO, message_id)
         if orm_object is None:
             raise MessageNotFoundProblem(f"Message {message_id} not found")
+
+        # Splice the chain: the messages that followed the deleted one now follow its
+        # predecessor, so the newest message stays the only unpointed-to one.
+        await session.execute(
+            update(MessageDO)
+            .where(MessageDO.prev_message_id == message_id)
+            .values(prev_message_id=orm_object.prev_message_id)
+        )
+        # The links disappear with the message; the memory they supported no longer
+        # matches its sources and is rebuilt by the batch regeneration stage.
+        await mark_linked_memory_stale(session, message_id)
         await session.delete(orm_object)
         await session.flush()
 

@@ -361,6 +361,8 @@ class EventPipeline:
         recomputed synchronously (salience is still refreshed by the memory-salience
         batch stage)."""
         event.full_text = await cls._summarize(provider, chatgroup, members)
+        # Rebuilt from the full member list: any deleted-source staleness is gone.
+        event.stale_at = None
         event.start_at = min(member.created_at for member in members)
         event.end_at = max(member.created_at for member in members)
         event.edited_at = dt.datetime.now(dt.timezone.utc)
@@ -487,8 +489,9 @@ class TopicPipeline:
             select(TopicDO)
             .where(TopicDO.chatgroup_id == chatgroup_id)
             .where(TopicDO.embedding.isnot(None))
-            # Retired topics are never offered as update candidates.
+            # Retired and stale topics are never offered as update candidates.
             .where(TopicDO.deleted_at.is_(None))
+            .where(TopicDO.stale_at.is_(None))
             .order_by(cosine_distance(TopicDO.embedding, embedding))
             .limit(k)
         )
@@ -626,6 +629,8 @@ class FactPipeline:
         stmt = (
             select(FactDO)
             .where(FactDO.chatgroup_id == chatgroup_id)
+            # Stale facts wait for regeneration before they take new evidence.
+            .where(FactDO.stale_at.is_(None))
             .where(FactDO.embedding.isnot(None))
             .order_by(cosine_distance(FactDO.embedding, embedding))
             .limit(k)

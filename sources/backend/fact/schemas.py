@@ -16,6 +16,7 @@ class FactRead(FactBase):
     chatgroup_id: uuid.UUID
     embedding: list[float] | None = None
     salience_score: float | None
+    stale_at: dt.datetime | None = None
     messages_linked_count: int = 0
     start_at: dt.datetime
     edited_at: dt.datetime

@@ -11,11 +11,13 @@ from backend.llm.prompts import (
     EVENT_BOUNDARY,
     EVENT_SUMMARY,
     FACT_CANDIDATE,
+    FACT_REBUILD,
     MEMORY_RATIO,
     SALIENCE,
     TOPIC_CANDIDATE,
     TOPIC_CONSOLIDATION_DECISION,
     TOPIC_MERGE,
+    TOPIC_REBUILD,
     TOPIC_SPLIT,
     TOPIC_SPLIT_CHECK,
     TOPIC_TRIM,
@@ -100,6 +102,9 @@ class ChatGroupPrompts(BaseModel):
     topic_split_check_criteria: dict[str, str] = Field(default_factory=lambda: dict(DEFAULT_TOPIC_SPLIT_CHECK_CRITERIA))
     # Generation template of the merge repair tool.
     topic_merge: str = TOPIC_MERGE
+    # Generation templates that rebuild memory after a source message was deleted.
+    topic_rebuild: str = TOPIC_REBUILD
+    fact_rebuild: str = FACT_REBUILD
 
     @field_validator("memory_ratio_criteria")
     @classmethod

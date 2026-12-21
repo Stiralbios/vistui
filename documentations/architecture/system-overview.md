@@ -79,7 +79,7 @@ flowchart LR
 1. The frontend/extension sends a new or edited message to Vistui with a `retrieve` flag.
 2. Vistui persists the message, computes its embedding, and determines a memory ratio for retrieval (either via LLM or from ChatGroup config).
 3. If retrieval is requested, Vistui searches its memory (messages, events, topics, facts) using vector + BM25 search, ranks results, and packs them into a token-budgeted response.
-4. During idle periods, a single background worker processes older messages and consolidates them into events, topics, and facts. Embeddings are already computed synchronously on the write path; the worker computes any missing salience scores.
+4. During idle periods, a single background worker processes older messages and consolidates them into events, topics, and facts. Embeddings are already computed synchronously on the write path; the worker computes any missing salience scores. Memory invalidated by a message deletion or text edit is rebuilt from the messages that remain before the next consolidation pass.
 
 ## Functional requirements
 

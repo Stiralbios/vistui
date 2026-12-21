@@ -55,3 +55,10 @@ overrides_models:
   fact_candidate:
     provider: "gomodel"
     model: "ollama_cloud/gemma4:31b"
+  # Generation tasks: rebuild memory invalidated by a message deletion or text edit.
+  topic_rebuild:
+    provider: "gomodel"
+    model: "ollama_cloud/gemma4:31b"
+  fact_rebuild:
+    provider: "gomodel"
+    model: "ollama_cloud/gemma4:31b"

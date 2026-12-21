@@ -497,6 +497,33 @@ async def test_create_chatgroup_rejects_unknown_ranking_formula(client: AsyncCli
         assert response.status_code == 422
 
 
+@pytest.mark.usefixtures("fake_langchain_client")
+async def test_search_excludes_stale_memory(client: AsyncClient):
+    """Memory invalidated by a message deletion stays out of search results until the
+    batch regeneration stage rebuilds it."""
+    ids = await _seed_search_data()
+    assert (await client.post("/admin/batch/trigger")).status_code == 200
+    assert (await client.post("/admin/batch/trigger")).status_code == 200
+
+    token = await login(client, "test@example.com", "devpassword123")
+    headers = {"Authorization": f"Bearer {token}"}
+    url = f"/api/v1/chatgroups/{ids['chatgroup_id']}/search"
+    response = await client.get(url, params={"q": "hiking", "k": 50}, headers=headers)
+    assert response.status_code == 200
+    topic_hits = [hit for hit in response.json()["hits"] if hit["type"] == "topic"]
+    assert topic_hits
+    stale_id = topic_hits[0]["id"]
+
+    async with get_async_sessionmaker()() as session, session.begin():
+        await session.execute(text("UPDATE topic SET stale_at = now() WHERE id = :id"), {"id": stale_id})
+
+    response = await client.get(url, params={"q": "hiking", "k": 50}, headers=headers)
+    assert response.status_code == 200
+    hit_ids = {hit["id"] for hit in response.json()["hits"]}
+    assert stale_id not in hit_ids
+    assert {hit["id"] for hit in topic_hits[1:]} <= hit_ids  # live topics still match
+
+
 async def test_search_scores_with_the_named_formula(client: AsyncClient):
     """Search resolves the chatgroup's formula name against the registry before
     scoring: a registered `vector_only` formula is what the evaluator receives."""
