@@ -12,7 +12,7 @@ class FactDO(Base):
     __tablename__ = "fact"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
-    chatgroup_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("chatgroup.id"), nullable=False)
+    chatgroup_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("chatgroup.id", ondelete="CASCADE"), nullable=False)
     full_text: Mapped[str] = mapped_column(Text, nullable=False)
     embedding: Mapped[list[float] | None] = mapped_column(Vector(768), nullable=True)
     start_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -41,5 +41,5 @@ FactDO.__table__.append_constraint(
 class FactMessageLinkDO(Base):
     __tablename__ = "fact_message_links"
 
-    fact_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("fact.id"), primary_key=True)
-    message_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("message.id"), primary_key=True)
+    fact_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("fact.id", ondelete="CASCADE"), primary_key=True)
+    message_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("message.id", ondelete="CASCADE"), primary_key=True)

@@ -321,6 +321,12 @@ A Fact links to multiple Messages via `fact_message_links`. The latest linked me
 
 ## Changelog
 
+- 2026-12-21: Deletion cascades through ownership at the database level: deleting a ChatGroup
+  removes its Chats, Messages, Events, Topics, Facts and link rows; deleting a Chat removes its
+  Messages and Events. The `prev_message_id` chain keeps its restrict semantics.
+- 2026-12-21: Prompt speaker labels are role-aware: each message is rendered as `Name (role)`
+  (system messages as `system`), and the decision-model states carry the message's `speaker`
+  next to its `role`.
 - 2026-12-21: New `api_token` table (migration `0009`): long-lived secrets authenticating machines in
   place of a JWT, stored as a SHA-256 digest with their owner, display prefix, last use, optional
   expiry and revocation time. See [backend/auth.md](backend/auth.md).

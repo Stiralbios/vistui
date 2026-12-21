@@ -345,8 +345,9 @@ re-ranked or re-consolidated.
 DELETE /api/v1/chatgroups/{chatgroup_id}
 ```
 
-Only an empty ChatGroup (no Chat, Topic or Fact left) can be deleted: the database refuses to
-cascade, so a ChatGroup holding memory answers `500` (see Known limitations).
+Deletes the ChatGroup and everything it owns in cascade: its Chats, their Messages, the
+ChatGroup's Events, Topics and Facts, and every link between memory and messages. The parent
+User is untouched. Answers `204` even when the ChatGroup still holds memory.
 
 ### Chats
 
@@ -410,8 +411,8 @@ Only `name` and `description` may be updated. `chatgroup_id` is immutable.
 DELETE /api/v1/chats/{chat_id}
 ```
 
-Only an empty Chat (no Message or Event left) can be deleted; otherwise the database refuses and
-the request answers `500`. Topics and Facts of the parent ChatGroup are untouched.
+Deletes the Chat and its Messages and Events in cascade (their links included). The parent
+ChatGroup, its Topics and its Facts are untouched.
 
 ### Messages
 
@@ -677,8 +678,6 @@ cope with them. They are candidates for a later revision of the API.
 
 - Only the newest message of a Chat can be deleted. A request on another message answers `500`
   instead of a problem JSON (the database refuses to break the `prev_message_id` chain).
-- A Chat or ChatGroup that still holds something (a message, an event, a chat, a topic or a fact)
-  cannot be deleted; the request answers `500` as well. Empty them first.
 - A message written with an empty `full_text` is accepted.
 - Writing a message embeds its text right away: when the embedding provider is unreachable the write
   fails, and the client must retry it.
@@ -692,6 +691,9 @@ cope with them. They are candidates for a later revision of the API.
 
 ## Changelog
 
+- 2026-12-21: ChatGroup and Chat deletion cascade at the database level. Deleting a ChatGroup
+  removes its Chats, Messages, Events, Topics, Facts and every memory/message link; deleting a
+  Chat removes its Messages and Events. Neither requires emptying the resource first.
 - 2026-12-21: The contract now matches the implementation (it described an API that was never
   built). Corrections: every id is server-generated and `PUT` is gone — messages are created
   with `POST` (appended after the newest message of the Chat), edited in place with `PATCH`, and

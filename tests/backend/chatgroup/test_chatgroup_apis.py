@@ -1,9 +1,18 @@
+import datetime as dt
 import uuid
 
 from backend.auth.schemas import Token
+from backend.chat.models import ChatDO
+from backend.chatgroup.models import ChatGroupDO
 from backend.chatgroup.schemas import ChatGroupPrompts
+from backend.database import get_async_sessionmaker
+from backend.event.models import EventDO, EventMessageLinkDO
+from backend.fact.models import FactDO, FactMessageLinkDO
 from backend.llm.prompts import DEFAULT_EVENT_BOUNDARY_CRITERIA
+from backend.message.models import MessageDO
+from backend.topic.models import TopicDO, TopicMessageLinkDO
 from httpx import AsyncClient
+from sqlalchemy import select
 
 
 async def login(client: AsyncClient, email: str, password: str) -> str:
@@ -31,6 +40,65 @@ async def _create_other_user(client: AsyncClient, token: str) -> tuple[str, str]
     )
     assert response.status_code == 201
     return email, "securepassword123"
+
+
+async def _create_chat(client: AsyncClient, token: str, chatgroup_id: uuid.UUID) -> dict:
+    response = await client.post(
+        "/api/v1/chats",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"name": "Test Chat", "description": "A chat", "chatgroup_id": str(chatgroup_id)},
+    )
+    assert response.status_code == 201
+    return response.json()
+
+
+async def _create_message(client: AsyncClient, token: str, chat_id: uuid.UUID, full_text: str) -> dict:
+    response = await client.post(
+        f"/api/v1/chats/{chat_id}/messages",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"full_text": full_text, "role": "user"},
+    )
+    assert response.status_code == 201
+    return response.json()
+
+
+async def _create_memory(chatgroup_id: uuid.UUID, chat_id: uuid.UUID, message_id: uuid.UUID) -> dict[str, uuid.UUID]:
+    """Insert one event, topic and fact linked to the message, with ids for cleanup checks."""
+    now = dt.datetime.now(dt.timezone.utc)
+    async with get_async_sessionmaker()() as session, session.begin():
+        event = EventDO(
+            chat_id=chat_id,
+            full_text="Event",
+            embedding=[0.0] * 768,
+            start_at=now,
+            end_at=now,
+            salience_score=0.5,
+        )
+        topic = TopicDO(
+            chatgroup_id=chatgroup_id,
+            full_text="Topic",
+            embedding=[0.0] * 768,
+            start_at=now,
+            salience_score=0.5,
+        )
+        fact = FactDO(
+            chatgroup_id=chatgroup_id,
+            full_text="Fact",
+            embedding=[0.0] * 768,
+            start_at=now,
+            salience_score=0.5,
+        )
+        session.add_all([event, topic, fact])
+        await session.flush()
+        session.add_all(
+            [
+                EventMessageLinkDO(event_id=event.id, message_id=message_id),
+                TopicMessageLinkDO(topic_id=topic.id, message_id=message_id),
+                FactMessageLinkDO(fact_id=fact.id, message_id=message_id),
+            ]
+        )
+        await session.flush()
+        return {"event_id": event.id, "topic_id": topic.id, "fact_id": fact.id}
 
 
 async def test_create_chatgroup(client: AsyncClient):
@@ -90,6 +158,55 @@ async def test_delete_chatgroup(client: AsyncClient):
         headers={"Authorization": f"Bearer {token}"},
     )
     assert response.status_code == 404
+
+
+async def test_delete_chatgroup_cascades_owned_data(client: AsyncClient):
+    """Deleting a ChatGroup removes everything it owns in cascade: its chats, their
+    messages, the chatgroup's events, topics and facts, and every link between them.
+    Other chatgroups are untouched."""
+    token = await login(client, "test@example.com", "devpassword123")
+    chatgroup_data = await _create_chatgroup(client, token)
+    chat = await _create_chat(client, token, uuid.UUID(chatgroup_data["id"]))
+    first = await _create_message(client, token, uuid.UUID(chat["id"]), "First message")
+    second = await _create_message(client, token, uuid.UUID(chat["id"]), "Second message")
+    memory_ids = await _create_memory(uuid.UUID(chatgroup_data["id"]), uuid.UUID(chat["id"]), uuid.UUID(first["id"]))
+
+    other_group = await _create_chatgroup(client, token)
+    other_chat = await _create_chat(client, token, uuid.UUID(other_group["id"]))
+    other_message = await _create_message(client, token, uuid.UUID(other_chat["id"]), "Keep me")
+
+    response = await client.delete(
+        f"/api/v1/chatgroups/{chatgroup_data['id']}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 204
+
+    async with get_async_sessionmaker()() as session:
+        assert await session.get(ChatGroupDO, uuid.UUID(chatgroup_data["id"])) is None
+        assert await session.get(ChatDO, uuid.UUID(chat["id"])) is None
+        assert await session.get(MessageDO, uuid.UUID(first["id"])) is None
+        assert await session.get(MessageDO, uuid.UUID(second["id"])) is None
+        assert await session.get(EventDO, memory_ids["event_id"]) is None
+        assert await session.get(TopicDO, memory_ids["topic_id"]) is None
+        assert await session.get(FactDO, memory_ids["fact_id"]) is None
+
+        event_links = await session.execute(
+            select(EventMessageLinkDO).where(EventMessageLinkDO.event_id == memory_ids["event_id"])
+        )
+        topic_links = await session.execute(
+            select(TopicMessageLinkDO).where(TopicMessageLinkDO.topic_id == memory_ids["topic_id"])
+        )
+        fact_links = await session.execute(
+            select(FactMessageLinkDO).where(FactMessageLinkDO.fact_id == memory_ids["fact_id"])
+        )
+        assert event_links.scalars().all() == []
+        assert topic_links.scalars().all() == []
+        assert fact_links.scalars().all() == []
+
+        # The other chatgroup keeps its chat and message.
+        assert await session.get(ChatGroupDO, uuid.UUID(other_group["id"])) is not None
+        assert await session.get(ChatDO, uuid.UUID(other_chat["id"])) is not None
+        assert await session.get(MessageDO, uuid.UUID(other_message["id"])) is not None
 
 
 async def test_list_chatgroups(client: AsyncClient):
