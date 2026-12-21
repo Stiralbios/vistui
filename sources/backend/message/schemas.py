@@ -44,6 +44,11 @@ class MessageInternal(MessageRead):
 class MessageCreate(MessageBase):
     model_config = ConfigDict(extra="forbid")
 
+    # A message imported from another application keeps the instant it was written
+    # there, so that the dates of the facts, topics and events derived from it are
+    # the dates of the story and not the dates of the import.
+    created_at: dt.datetime | None = None
+
 
 class MessageContext(BaseModel):
     user_id: uuid.UUID

@@ -24,7 +24,13 @@ class MessageStore:
     async def create(
         session: AsyncSession, message: MessageCreateInternal, provider: Provider | None = None
     ) -> MessageInternal:
-        orm_object = MessageDO(**message.model_dump(exclude={"context"}))
+        payload = message.model_dump(exclude={"context"})
+        if payload.get("created_at") is None:
+            payload.pop("created_at", None)
+        orm_object = MessageDO(**payload)
+        if orm_object.created_at is not None:
+            # An imported message was never edited: it was written, once, at that instant.
+            orm_object.edited_at = orm_object.created_at
         orm_object.embedding = await embed_text(orm_object.full_text, provider)
         session.add(orm_object)
         await session.flush()

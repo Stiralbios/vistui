@@ -88,6 +88,41 @@ async def test_create_message(client: AsyncClient):
     assert data["edited_at"] == data["created_at"]
 
 
+async def test_create_message_takes_the_origin_date(client: AsyncClient):
+    """A message imported from another app was written when that app saved it, not when
+    the mirror received it: the caller may set the instant, and the write is not an edit
+    of it, so edited_at starts there too."""
+    token = await login(client, "test@example.com", "devpassword123")
+    chatgroup = await _create_chatgroup(client, token)
+    chat = await _create_chat(client, token, chatgroup_id=chatgroup["id"])
+
+    response = await client.post(
+        f"/api/v1/chats/{chat['id']}/messages",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"full_text": "An old line", "role": "assistant", "created_at": "2024-03-05T21:07:00+00:00"},
+    )
+    assert response.status_code == 201
+    data = response.json()
+    assert data["created_at"].startswith("2024-03-05T21:07:00")
+    assert data["edited_at"] == data["created_at"]
+
+
+async def test_create_message_dateless_uses_now(client: AsyncClient):
+    token = await login(client, "test@example.com", "devpassword123")
+    chatgroup = await _create_chatgroup(client, token)
+    chat = await _create_chat(client, token, chatgroup_id=chatgroup["id"])
+
+    response = await client.post(
+        f"/api/v1/chats/{chat['id']}/messages",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"full_text": "A fresh line", "role": "user"},
+    )
+    assert response.status_code == 201
+    data = response.json()
+    assert data["created_at"] == data["edited_at"]
+    assert not data["created_at"].startswith("2024-")
+
+
 async def test_create_message_links_to_last(client: AsyncClient):
     token = await login(client, "test@example.com", "devpassword123")
     chatgroup = await _create_chatgroup(client, token)
