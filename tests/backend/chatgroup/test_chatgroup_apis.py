@@ -316,3 +316,35 @@ async def test_chatgroup_use_salience_must_be_boolean(client: AsyncClient):
         json={"config": {"use_salience": None}},
     )
     assert response.status_code == 422
+
+
+async def test_chatgroup_config_participant_genders(client: AsyncClient):
+    """user_gender and assistant_gender live in the config: optional (None default),
+    round-tripped on create and patch, capped at 100 characters."""
+    token = await login(client, "test@example.com", "devpassword123")
+
+    response = await client.post(
+        "/api/v1/chatgroups",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"name": "Genders", "config": {"user_gender": "male", "assistant_gender": "female"}},
+    )
+    assert response.status_code == 201
+    data = response.json()
+    assert data["config"]["user_gender"] == "male"
+    assert data["config"]["assistant_gender"] == "female"
+
+    response = await client.patch(
+        f"/api/v1/chatgroups/{data['id']}",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"config": {"user_gender": "x" * 101}},
+    )
+    assert response.status_code == 422
+
+    response = await client.patch(
+        f"/api/v1/chatgroups/{data['id']}",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"config": {"user_gender": None, "assistant_gender": "nonbinary"}},
+    )
+    assert response.status_code == 200
+    assert response.json()["config"]["user_gender"] is None
+    assert response.json()["config"]["assistant_gender"] == "nonbinary"

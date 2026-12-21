@@ -208,6 +208,57 @@ Mark the message as `fact = done`.
 
 A fact is rewritten in place when the underlying truth changes (e.g., "Mom is sick" → "Mom is on vacation").
 
+## Topic consolidation job
+
+**Scope:** per Topic, in its own transaction and on its own schedule.
+
+The additive-only topic rule lets a recurring theme grow indefinitely. A separate job
+(own scheduler job `topic_consolidation_round`, own interval
+`VISTUI_TOPIC_CONSOLIDATION_INTERVAL_SECONDS`) keeps the corpus narrow: it runs outside
+the batch worker rounds, so the slow repair prompts never delay message consolidation.
+
+A topic is eligible when both thresholds are **strictly exceeded**:
+
+- linked messages > `VISTUI_TOPIC_TRIM_LINK_THRESHOLD` (default 20), and
+- body lines > `VISTUI_TOPIC_TRIM_LINE_THRESHOLD` (default 20).
+
+Each round takes the oldest `VISTUI_TOPIC_CONSOLIDATION_LIMIT` eligible topics with
+`consolidated = FALSE` and processes one topic per transaction. The decision model
+picks one action (`topic_consolidation_decision` prompt, chatgroup-customizable
+wording). The decision and split-check prompts only ever show a head sample of the
+topics (first lines plus a count of the omitted ones) — the exact sizes travel as
+numbers — so a small-context decision model never receives a full body:
+
+- **skip** — the topic is fine as it is. Mark the pass complete.
+- **trim** — the `topic_trim` prompt rewrites the body keeping only the high-signal
+  lines (the only place a topic body shrinks). The embedding is recomputed
+  synchronously, the salience is scored synchronously, the links stay untouched, and
+  the pass is marked complete.
+- **split** — the `topic_split` prompt (speaker attribution applies: participant
+  names, message list with ids and speakers) proposes narrower topics, each with the
+  ids of the linked messages that support it. Fewer than two proposals are a skip.
+  Each proposal is embedded and checked against the nearest live topics of the same
+  ChatGroup (`topic_split_check` prompt, `same_as_N` criteria map to the candidates
+  by distance, `distinct` otherwise): a match appends only the genuinely new body
+  lines to the matched topic (title kept, duplicate lines dropped, salience cleared
+  for the lazy stage) and moves the links there; `distinct` creates a new topic with
+  the valid links. Message ids that are not linked to the split original (or not
+  parseable UUIDs) are dropped, not failed. The original is then archived: marked
+  consolidated, soft-deleted (`deleted_at`), embedding and salience cleared, links
+  removed — the row stays for auditable history, but leaves the live corpus. Retired
+  topics are excluded from every read path: pipeline candidate pools, salience
+  scoring, search results and the API (retrieve, listings).
+
+A completed pass sets `consolidated = TRUE` and `consolidated_at`. The flag is a
+requeue marker: the topic pipelines and the topic API reset it to `FALSE` on an
+update (rewritten text or new link) when the topic crosses both thresholds again, so
+later rounds revisit it.
+
+`merge_topics` is a repair tool outside the automatic pipeline (`POST
+/admin/topics/merge`): it merges two topics of one ChatGroup into a single new topic
+(LLM-merged body, synchronous embedding, every link moved to it, `start_at` = the
+earlier of the two) and soft-deletes both sources.
+
 ## Work scheduling
 
 The worker operates in rounds:
@@ -283,7 +334,8 @@ Status response:
   "current_pipeline": "fact",
   "current_message_id": "uuid-or-null",
   "queue_depth": 42,
-  "recent_failures": 3
+  "recent_failures": 3,
+  "topics": "topics|34 (consolidated 12)"
 }
 ```
 
@@ -354,3 +406,12 @@ Status response:
   simpler, and a 10-message round drops from ~4 min to ~90s with `d3:4b`.
 - 2026-11-15: Salience is now scored by the decision model (`d3:4b` via System One): `decide()` calls with a 5-level rubric for messages and memory objects, opted-out chatgroups keep `salience_score` NULL with neutral salience at search time, and the documented embedding+salience-done gate for consolidation is enforced in the queries.
   [Corrected 2026-11-21: the gate is gone — eligibility is the protected window only.]
+- 2026-12-13: Added the topic consolidation job (Phase 8): overgrown topics (linked
+  messages and body lines both strictly above their thresholds, `consolidated = FALSE`)
+  are trimmed, split or skipped by a dedicated scheduler job independent of the batch
+  round. Splits check each proposal against the nearest live topics first (additive
+  merge into a match, new topic when distinct); the split original and merge-tool
+  sources are soft-deleted (`deleted_at`), never removed — and excluded from every
+  read path (pipeline candidates, salience scoring, search, API). `consolidated` is a
+  requeue marker: message-pipeline and API updates reset it when the topic re-crosses
+  the thresholds. `POST /admin/topics/merge` merges two topics as a repair tool.

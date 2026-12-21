@@ -12,6 +12,7 @@ from collections.abc import Awaitable, Callable
 
 from backend.batch.queries import BatchQueries
 from backend.batch.status import batch_status
+from backend.batch.topic_consolidation import requeue_if_overgrown
 from backend.chat.models import ChatDO
 from backend.chatgroup.models import ChatGroupDO
 from backend.chatgroup.schemas import ChatGroupPrompts
@@ -105,6 +106,14 @@ def _participant_names(chatgroup: ChatGroupDO) -> tuple[str, str]:
     user_name = chatgroup.config.get("user_name") or "the user"
     assistant_name = chatgroup.config.get("assistant_name") or "the assistant"
     return user_name, assistant_name
+
+
+def _participant_genders(chatgroup) -> tuple[str, str]:
+    """Resolve the genders of the two participants from the chatgroup config; unset
+    genders fall back to 'unspecified'."""
+    user_gender = chatgroup.config.get("user_gender") or "unspecified"
+    assistant_gender = chatgroup.config.get("assistant_gender") or "unspecified"
+    return user_gender, assistant_gender
 
 
 def _speaker_name(message: MessageDO, user_name: str, assistant_name: str) -> str:
@@ -443,6 +452,7 @@ class TopicPipeline:
             existing_topics = await cls._find_similar_topics(session, chatgroup.id, message.embedding, k=5)
             topics_text = "\n".join(f"- {topic.id}: {topic.full_text}" for topic in existing_topics) or "None"
             user_name, assistant_name = _participant_names(chatgroup)
+            user_gender, assistant_gender = _participant_genders(chatgroup)
             speaker = _speaker_name(message, user_name, assistant_name)
 
             response = await _chat_json_plain(
@@ -457,6 +467,8 @@ class TopicPipeline:
                             max_topics=5,
                             user_name=user_name,
                             assistant_name=assistant_name,
+                            user_gender=user_gender,
+                            assistant_gender=assistant_gender,
                         ),
                     }
                 ],
@@ -493,6 +505,8 @@ class TopicPipeline:
             select(TopicDO)
             .where(TopicDO.chatgroup_id == chatgroup_id)
             .where(TopicDO.embedding.isnot(None))
+            # Retired topics are never offered as update candidates.
+            .where(TopicDO.deleted_at.is_(None))
             .order_by(cosine_distance(TopicDO.embedding, embedding))
             .limit(k)
         )
@@ -537,6 +551,7 @@ class TopicPipeline:
                 topic.embedding = await embed_text(topic.full_text, provider)
                 topic.salience_score = None
                 await _link_message_to_topic(session, topic.id, message.id)
+                await requeue_if_overgrown(session, topic)
 
 
 class FactPipeline:
@@ -577,6 +592,7 @@ class FactPipeline:
             existing_facts = await cls._find_similar_facts(session, chatgroup.id, message.embedding, k=10)
             facts_text = "\n".join(f"- {fact.id}: {fact.full_text}" for fact in existing_facts) or "None"
             user_name, assistant_name = _participant_names(chatgroup)
+            user_gender, assistant_gender = _participant_genders(chatgroup)
             speaker = _speaker_name(message, user_name, assistant_name)
 
             response = await _chat_json_plain(
@@ -591,6 +607,8 @@ class FactPipeline:
                             max_facts=10,
                             user_name=user_name,
                             assistant_name=assistant_name,
+                            user_gender=user_gender,
+                            assistant_gender=assistant_gender,
                         ),
                     }
                 ],

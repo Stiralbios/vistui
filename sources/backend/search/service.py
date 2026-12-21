@@ -222,7 +222,12 @@ async def _search_topics(
     bm25_rows = (
         await session.execute(
             select(TopicDO.id, func.pdb.score(TopicDO.full_text))
-            .where(parse(TopicDO.full_text, bm25_q), TopicDO.chatgroup_id == chatgroup.id)
+            .where(
+                parse(TopicDO.full_text, bm25_q),
+                TopicDO.chatgroup_id == chatgroup.id,
+                # Retired topics never surface in retrieval.
+                TopicDO.deleted_at.is_(None),
+            )
             .order_by(func.pdb.score(TopicDO.full_text).desc())
             .limit(_CANDIDATE_LIMIT)
         )
@@ -232,7 +237,11 @@ async def _search_topics(
     vector_rows = (
         await session.execute(
             select(TopicDO.id, cosine_distance(TopicDO.embedding, query_vec).cast(Float))
-            .where(TopicDO.embedding.is_not(None), TopicDO.chatgroup_id == chatgroup.id)
+            .where(
+                TopicDO.embedding.is_not(None),
+                TopicDO.chatgroup_id == chatgroup.id,
+                TopicDO.deleted_at.is_(None),
+            )
             .order_by(cosine_distance(TopicDO.embedding, query_vec))
             .limit(_CANDIDATE_LIMIT)
         )

@@ -5,7 +5,9 @@ database (apscheduler_jobs table) so they are not duplicated across restarts.
 """
 
 from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore
+from apscheduler.schedulers import SchedulerNotRunningError
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from backend.batch.topic_consolidation import TopicConsolidationPipeline
 from backend.batch.worker import BatchWorker
 from backend.settings import AppSettings
 from loguru import logger
@@ -38,12 +40,44 @@ def get_scheduler() -> AsyncIOScheduler:
     return _scheduler
 
 
+def _register_interval_job(
+    scheduler: AsyncIOScheduler,
+    job_id: str,
+    callback,
+    interval: int,
+    label: str,
+) -> None:
+    """Register (or refresh) one periodic job when its interval is enabled."""
+    if interval <= 0:
+        return
+    scheduler.add_job(
+        callback,
+        "interval",
+        seconds=interval,
+        id=job_id,
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+    logger.info(f"Scheduled {label} every {interval} seconds")
+
+
+def _remove_disabled_job(scheduler: AsyncIOScheduler, job_id: str, interval: int, label: str) -> None:
+    """Remove a disabled job after the scheduler started (persisted jobs are only
+    visible once the store has been loaded): an interval of 0 disables it entirely."""
+    if interval > 0:
+        return
+    if scheduler.get_job(job_id) is not None:
+        scheduler.remove_job(job_id)
+        logger.info(f"{label} scheduling disabled (interval=0)")
+
+
 def start_scheduler() -> None:
-    """Register the periodic batch round (if not already registered) and start the
-    scheduler. An interval of 0 disables background rounds entirely (used by
-    `just test-integration`, which triggers rounds explicitly through the admin API):
-    any job persisted from an earlier run is removed. Safe to call on every app
-    startup."""
+    """Register the periodic jobs (if not already registered) and start the scheduler.
+    The batch round and the topic consolidation round run on independent intervals,
+    so the slow consolidation prompts never delay message consolidation. An interval
+    of 0 disables a job entirely (used by `just test-integration`, which triggers
+    rounds explicitly through the admin API). Safe to call on every app startup."""
     scheduler = get_scheduler()
 
     # Ensure APScheduler's job store table exists before starting. On a fresh database
@@ -57,29 +91,39 @@ def start_scheduler() -> None:
         except Exception:
             logger.exception("Could not ensure APScheduler job store table exists")
 
-    interval = AppSettings().VISTUI_BATCH_INTERVAL_SECONDS
-    if interval > 0:
-        scheduler.add_job(
-            _run_worker_round,
-            "interval",
-            seconds=interval,
-            id="batch_round",
-            replace_existing=True,
-            max_instances=1,
-            coalesce=True,
-        )
-        logger.info(f"Scheduled batch worker every {interval} seconds")
-    elif scheduler.get_job("batch_round") is not None:
-        scheduler.remove_job("batch_round")
-        logger.info("Batch worker scheduling disabled (VISTUI_BATCH_INTERVAL_SECONDS=0)")
+    settings = AppSettings()
+    _register_interval_job(
+        scheduler,
+        "batch_round",
+        _run_worker_round,
+        settings.VISTUI_BATCH_INTERVAL_SECONDS,
+        "batch worker",
+    )
+    _register_interval_job(
+        scheduler,
+        "topic_consolidation_round",
+        _run_topic_consolidation_round,
+        settings.VISTUI_TOPIC_CONSOLIDATION_INTERVAL_SECONDS,
+        "topic consolidation",
+    )
     scheduler.start()
+    _remove_disabled_job(scheduler, "batch_round", settings.VISTUI_BATCH_INTERVAL_SECONDS, "batch worker")
+    _remove_disabled_job(
+        scheduler,
+        "topic_consolidation_round",
+        settings.VISTUI_TOPIC_CONSOLIDATION_INTERVAL_SECONDS,
+        "topic consolidation",
+    )
 
 
 def stop_scheduler() -> None:
     """Shut the scheduler down without waiting for running jobs, and reset the global."""
     global _scheduler
     if _scheduler is not None:
-        _scheduler.shutdown(wait=False)
+        try:
+            _scheduler.shutdown(wait=False)
+        except SchedulerNotRunningError:
+            pass
         _scheduler = None
 
 
@@ -90,3 +134,8 @@ async def _run_worker_round() -> None:
         await worker.run_round()
     finally:
         worker.should_stop = True
+
+
+async def _run_topic_consolidation_round() -> None:
+    """APScheduler callback: run one topic consolidation pass."""
+    await TopicConsolidationPipeline.run_round()

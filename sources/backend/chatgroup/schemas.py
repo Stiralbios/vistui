@@ -6,12 +6,19 @@ from backend.llm.prompts import (
     DEFAULT_EVENT_BOUNDARY_CRITERIA,
     DEFAULT_MEMORY_RATIO_CRITERIA,
     DEFAULT_SALIENCE_RUBRIC,
+    DEFAULT_TOPIC_CONSOLIDATION_CRITERIA,
+    DEFAULT_TOPIC_SPLIT_CHECK_CRITERIA,
     EVENT_BOUNDARY,
     EVENT_SUMMARY,
     FACT_CANDIDATE,
     MEMORY_RATIO,
     SALIENCE,
     TOPIC_CANDIDATE,
+    TOPIC_CONSOLIDATION_DECISION,
+    TOPIC_MERGE,
+    TOPIC_SPLIT,
+    TOPIC_SPLIT_CHECK,
+    TOPIC_TRIM,
 )
 from backend.search.formulas import DEFAULT_RANKING_FORMULA_NAME, get_ranking_formulas
 from backend.settings import AppSettings
@@ -42,6 +49,10 @@ class ChatGroupConfig(BaseModel):
     # None falls back to the generic "the user" / "the assistant".
     user_name: str | None = Field(default=None, max_length=100)
     assistant_name: str | None = Field(default=None, max_length=100)
+    # Genders of the two participants, substituted into the prose-writing prompts so
+    # generated text uses matching pronouns. None falls back to "unspecified".
+    user_gender: str | None = Field(default=None, max_length=100)
+    assistant_gender: str | None = Field(default=None, max_length=100)
     max_facts_per_message: int = 5
     max_topics_per_message: int = 5
     batch_inactivity_seconds: int = 3600
@@ -73,6 +84,22 @@ class ChatGroupPrompts(BaseModel):
     event_summary: str = EVENT_SUMMARY
     topic_candidate: str = TOPIC_CANDIDATE
     fact_candidate: str = FACT_CANDIDATE
+    # Instructions and criteria of the topic-consolidation choice question: what to do
+    # with an overgrown topic (split / trim / skip).
+    topic_consolidation_decision: str = TOPIC_CONSOLIDATION_DECISION
+    topic_consolidation_decision_criteria: dict[str, str] = Field(
+        default_factory=lambda: dict(DEFAULT_TOPIC_CONSOLIDATION_CRITERIA)
+    )
+    # Generation template that trims an overgrown topic down to its high-signal lines.
+    topic_trim: str = TOPIC_TRIM
+    # Generation template that splits an overgrown topic into narrower topics.
+    topic_split: str = TOPIC_SPLIT
+    # Instructions and criteria of the split-check question: whether a proposed topic
+    # matches one of the candidate topics or is genuinely new.
+    topic_split_check: str = TOPIC_SPLIT_CHECK
+    topic_split_check_criteria: dict[str, str] = Field(default_factory=lambda: dict(DEFAULT_TOPIC_SPLIT_CHECK_CRITERIA))
+    # Generation template of the merge repair tool.
+    topic_merge: str = TOPIC_MERGE
 
     @field_validator("memory_ratio_criteria")
     @classmethod
@@ -119,7 +146,16 @@ class ChatGroupPrompts(BaseModel):
         """The template is formatted with the pipeline's fixed kwargs; a stray or
         unknown placeholder would fail every message."""
         try:
-            value.format(message="", speaker="", topics="", max_topics="", user_name="", assistant_name="")
+            value.format(
+                message="",
+                speaker="",
+                topics="",
+                max_topics="",
+                user_name="",
+                assistant_name="",
+                user_gender="",
+                assistant_gender="",
+            )
         except (KeyError, IndexError, ValueError) as exc:
             raise ValueError(f"topic_candidate is not a valid format template: {exc}") from exc
         return value
@@ -130,9 +166,80 @@ class ChatGroupPrompts(BaseModel):
         """The template is formatted with the pipeline's fixed kwargs; a stray or
         unknown placeholder would fail every message."""
         try:
-            value.format(message="", speaker="", facts="", max_facts="", user_name="", assistant_name="")
+            value.format(
+                message="",
+                speaker="",
+                facts="",
+                max_facts="",
+                user_name="",
+                assistant_name="",
+                user_gender="",
+                assistant_gender="",
+            )
         except (KeyError, IndexError, ValueError) as exc:
             raise ValueError(f"fact_candidate is not a valid format template: {exc}") from exc
+        return value
+
+    @field_validator("topic_consolidation_decision_criteria")
+    @classmethod
+    def validate_topic_consolidation_decision_criteria(cls, value: dict[str, str]) -> dict[str, str]:
+        """The criteria keys must be the pipeline's actions — the consolidation pipeline
+        switches on them — and choice questions need at least two options."""
+        unknown = set(value) - set(DEFAULT_TOPIC_CONSOLIDATION_CRITERIA)
+        if unknown:
+            raise ValueError(f"topic_consolidation_decision_criteria keys must be actions, got: {sorted(unknown)}")
+        if len(value) < 2:
+            raise ValueError("topic_consolidation_decision_criteria needs at least two entries")
+        return value
+
+    @field_validator("topic_split_check_criteria")
+    @classmethod
+    def validate_topic_split_check_criteria(cls, value: dict[str, str]) -> dict[str, str]:
+        """The criteria keys must be the split check's fixed keys (same_as_1..5 and
+        distinct): the question is built from the candidates actually offered, so other
+        keys could never be resolved."""
+        unknown = set(value) - set(DEFAULT_TOPIC_SPLIT_CHECK_CRITERIA)
+        if unknown:
+            raise ValueError(f"topic_split_check_criteria keys are unknown, got: {sorted(unknown)}")
+        if len(value) < 2:
+            raise ValueError("topic_split_check_criteria needs at least two entries")
+        return value
+
+    @field_validator("topic_trim")
+    @classmethod
+    def validate_topic_trim(cls, value: str) -> str:
+        """The template is formatted with the topic's full text."""
+        if "{topic}" not in value:
+            raise ValueError("topic_trim must contain the {topic} placeholder")
+        try:
+            value.format(topic="sample")
+        except (KeyError, IndexError, ValueError) as exc:
+            raise ValueError(f"topic_trim is not a valid format template: {exc}") from exc
+        return value
+
+    @field_validator("topic_split")
+    @classmethod
+    def validate_topic_split(cls, value: str) -> str:
+        """The template is formatted with the topic text, its linked messages and the
+        participant names."""
+        if "{topic}" not in value or "{messages}" not in value:
+            raise ValueError("topic_split must contain the {topic} and {messages} placeholders")
+        try:
+            value.format(topic="", messages="", user_name="", assistant_name="", user_gender="", assistant_gender="")
+        except (KeyError, IndexError, ValueError) as exc:
+            raise ValueError(f"topic_split is not a valid format template: {exc}") from exc
+        return value
+
+    @field_validator("topic_merge")
+    @classmethod
+    def validate_topic_merge(cls, value: str) -> str:
+        """The template is formatted with the two topics' full texts."""
+        if "{topic_a}" not in value or "{topic_b}" not in value:
+            raise ValueError("topic_merge must contain the {topic_a} and {topic_b} placeholders")
+        try:
+            value.format(topic_a="", topic_b="")
+        except (KeyError, IndexError, ValueError) as exc:
+            raise ValueError(f"topic_merge is not a valid format template: {exc}") from exc
         return value
 
 

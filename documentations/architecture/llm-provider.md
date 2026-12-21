@@ -159,7 +159,7 @@ class Provider:
 | `memory_ratio` | ChatGroup description, search query (the decide state). A decision task: the template becomes the instructions of one choice question whose criteria come from the chatgroup's `memory_ratio_criteria` prompts key (labels fixed to the memory types, at least two); the answer's probabilities are the distribution. |
 | `event_boundary` | ChatGroup description, the chat's last event (summary, time range), the new message (role, text, created_at). A decision task: the template becomes the instructions of one choice question whose criteria come from the chatgroup's `event_boundary_criteria` prompts key (extend / new / mixed); the highest-probability criterion wins. |
 | `event_summary` | the event's full member list, oldest first (`{messages}`), each message attributed to its speaker using the chatgroup's participant names. Always rebuilt from the sources, never from the previous summary. |
-| `topic_candidate` | existing topic summaries, the new message attributed to its speaker, `max_topics_per_message`, the participant names (`config.user_name`/`config.assistant_name`). |
+| `topic_candidate` | existing topic summaries, the new message attributed to its speaker, `max_topics_per_message`, the participant names (`config.user_name`/`config.assistant_name`) and genders (`config.user_gender`/`config.assistant_gender`, "unspecified" when unset). |
 | `fact_candidate` | existing fact summaries, the new message attributed to its speaker, `max_facts_per_message`, the participant names. |
 
 ## Decision call semantics
@@ -209,6 +209,9 @@ conversational text.
 
 ## Changelog
 
+- 2026-12-13: The chatgroup config gained `user_gender`/`assistant_gender`: the
+  prose-writing prompts (topic/fact candidates, topic split) state each participant's
+  gender ("unspecified" when unset) so generated text uses matching pronouns.
 - 2026-11-22: All default prompt texts — decision-model (salience, memory ratio,
   event boundary) and chat-model (event summary, topic/fact) — live in
   `sources/backend/llm/prompts.py`; ChatGroupPrompts references the constants as its

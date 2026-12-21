@@ -92,6 +92,15 @@ def _normalize(answer: DecisionAnswer, rubric_length: int) -> float:
     return clamp_unit(answer.score / (rubric_length - 1))
 
 
+async def score_text(provider: Provider, chatgroup: ChatGroupDO, kind: str, text: str) -> float | None:
+    """Score one text against the chatgroup's rubric, or None when the chatgroup opted
+    out of salience scoring: the synchronous recompute path for texts rewritten
+    outside the batch salience queues."""
+    if not _use_salience(chatgroup):
+        return None
+    return await _score_element(provider, chatgroup, kind, {"text": text})
+
+
 async def _chatgroup_ids_by_chat(
     session: AsyncSession,
     chat_ids: set[uuid.UUID],

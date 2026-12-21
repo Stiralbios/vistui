@@ -1,6 +1,14 @@
-from backend.admin.schemas import BatchStatusResponse, ReembedResponse, SeedDemoResponse, TriggerBatchResponse
+from backend.admin.schemas import (
+    BatchStatusResponse,
+    ReembedResponse,
+    SeedDemoResponse,
+    TopicMergeRequest,
+    TopicMergeResponse,
+    TriggerBatchResponse,
+)
 from backend.batch import BatchWorker, batch_status
 from backend.batch.queries import BatchQueries
+from backend.batch.topic_consolidation import merge_topics
 from backend.chat.models import ChatDO
 from backend.database import get_async_sessionmaker
 from backend.event.models import EventDO
@@ -11,7 +19,7 @@ from backend.topic.models import TopicDO
 from backend.utils.embeddings import embed_texts
 from fastapi import APIRouter
 from loguru import logger
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -65,6 +73,19 @@ async def reembed() -> ReembedResponse:
     return ReembedResponse(**counts)
 
 
+@router.post("/topics/merge", response_model=TopicMergeResponse)
+async def merge_topic_pair(request: TopicMergeRequest) -> TopicMergeResponse:
+    """Merge two topics of one chatgroup into a single one (LLM-merged body, every
+    link moved to it, both sources soft-deleted). Repair tool for near-duplicates:
+    it runs outside the automatic consolidation pipeline."""
+    merged = await merge_topics(request.topic_a_id, request.topic_b_id)
+    return TopicMergeResponse(
+        summary=merged.summary,
+        merged_topic_id=merged.merged_topic_id,
+        messages_linked=merged.messages_linked,
+    )
+
+
 @router.get("/batch/status", response_model=BatchStatusResponse)
 async def get_batch_status() -> BatchStatusResponse:
     queue_depth = 0
@@ -78,6 +99,15 @@ async def get_batch_status() -> BatchStatusResponse:
                 chat = await session.get(ChatDO, message.chat_id)
                 if chat is not None:
                     current_chatgroup_id = chat.chatgroup_id
+        live_topics = await session.scalar(
+            select(func.count()).select_from(TopicDO).where(TopicDO.deleted_at.is_(None))
+        )
+        consolidated_topics = await session.scalar(
+            select(func.count())
+            .select_from(TopicDO)
+            .where(TopicDO.deleted_at.is_(None))
+            .where(TopicDO.consolidated.is_(True))
+        )
 
     return BatchStatusResponse(
         running=batch_status.running,
@@ -86,4 +116,5 @@ async def get_batch_status() -> BatchStatusResponse:
         current_chatgroup_id=current_chatgroup_id,
         queue_depth=queue_depth,
         recent_failures=batch_status.recent_failures,
+        topics=f"topics|{live_topics or 0} (consolidated {consolidated_topics or 0})",
     )

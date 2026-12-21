@@ -212,8 +212,13 @@ class BatchQueries:
         model: type[S],
         limit: int,
     ) -> list[S]:
-        """Return objects of the given model whose salience_score column is NULL."""
-        stmt = select(model).where(model.salience_score.is_(None)).order_by(model.created_at.asc()).limit(limit)
+        """Return live objects of the given model whose salience_score column is NULL."""
+        stmt = select(model).where(model.salience_score.is_(None))
+        deleted_at = getattr(model, "deleted_at", None)
+        if deleted_at is not None:
+            # Soft-deleted objects (retired topics) are never selected for scoring.
+            stmt = stmt.where(deleted_at.is_(None))
+        stmt = stmt.order_by(model.created_at.asc()).limit(limit)
         res = await session.execute(stmt)
         return list(res.scalars().all())
 

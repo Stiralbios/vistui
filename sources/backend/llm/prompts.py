@@ -59,6 +59,43 @@ DEFAULT_EVENT_BOUNDARY_CRITERIA = {
     "mixed": "The message concludes the last event and also starts the next one.",
 }
 
+# Instructions of the topic-consolidation choice question: what to do with an overgrown
+# topic (the state carries the topic, its linked-message count and its body line count).
+TOPIC_CONSOLIDATION_DECISION = (
+    "Decide how to narrow down the overgrown topic in the state: it either clearly "
+    "contains two or more distinct narrow themes, or only carries low-signal lines, "
+    "or it is fine as it is."
+)
+
+# Criteria of the topic-consolidation question, keyed by action: the consolidation
+# pipeline switches on the keys, so they are fixed to the three actions while
+# chatgroups reword the descriptions (a subset forbids an action).
+DEFAULT_TOPIC_CONSOLIDATION_CRITERIA = {
+    "split": "The topic clearly contains two or more distinct narrow themes that should become separate topics.",
+    "trim": "Some lines are low-signal filler, redundant or off-theme and should be removed, "
+    "but the topic is still one theme.",
+    "skip": "The topic is fine as it is: leave it alone.",
+}
+
+# Instructions of the split-check choice question: whether a proposed topic is the same
+# theme as one of the candidate topics or a genuinely new one.
+TOPIC_SPLIT_CHECK = (
+    "Decide whether the proposed topic in the state is the same theme as one of the "
+    "candidate topics, or a genuinely new one."
+)
+
+# Criteria of the split-check question: the same_as_N keys map to the N candidates of
+# the state (ordered by similarity), and the question is built with only the keys for
+# the candidates actually offered.
+DEFAULT_TOPIC_SPLIT_CHECK_CRITERIA = {
+    "same_as_1": "The proposed topic is the same theme as candidate 1.",
+    "same_as_2": "The proposed topic is the same theme as candidate 2.",
+    "same_as_3": "The proposed topic is the same theme as candidate 3.",
+    "same_as_4": "The proposed topic is the same theme as candidate 4.",
+    "same_as_5": "The proposed topic is the same theme as candidate 5.",
+    "distinct": "The proposed topic is genuinely new: no candidate covers the same theme.",
+}
+
 # --- Chat-model prompts -------------------------------------------------------
 
 # Generation template for event summaries: `{messages}` is substituted with the
@@ -78,6 +115,9 @@ You are maintaining the topics of a chat group.
 The conversation is between two participants: {user_name} (the human) and {assistant_name}
 (the AI). Messages come from either of them — attribute each statement to whoever made it,
 and refer to the participants by name rather than as "the user" or "the AI".
+The user's gender is {user_gender} and the assistant's gender is {assistant_gender}:
+write about them with matching pronouns; when a gender is unspecified, use the
+participant's name or neutral pronouns.
 
 A topic is the running summary of ONE specific recurring theme of the conversation: a short,
 specific title followed by an additive list of statements, shaped like:
@@ -128,6 +168,9 @@ You are maintaining the facts of a chat group.
 The conversation is between two participants: {user_name} (the human) and {assistant_name}
 (the AI). Messages come from either of them — attribute each statement to whoever made it,
 and refer to the participants by name rather than as "the user" or "the AI".
+The user's gender is {user_gender} and the assistant's gender is {assistant_gender}:
+write about them with matching pronouns; when a gender is unspecified, use the
+participant's name or neutral pronouns.
 
 A fact is a small snippet describing the current state of ONE specific thing about a
 participant or the world: a short title followed by the current state, shaped like:
@@ -168,4 +211,75 @@ Existing facts (id - summary):
 {facts}
 
 Maximum facts to touch: {max_facts}
+"""
+
+# Topic consolidation: trim an overgrown topic down to its high-signal lines. The body
+# shrinks (the only place it ever does); the title and the surviving lines stay.
+TOPIC_TRIM = """\
+You are trimming an overgrown topic of a chat group.
+
+A topic is the running summary of ONE specific recurring theme: a short, specific title
+followed by an additive list of statements. The topic below has grown too long.
+
+Rewrite it with the same title (reworded only if the theme calls for it) and keep only
+the high-signal lines: drop filler, redundant lines, and lines no longer representative
+of the theme. Never invent new content, and keep the surviving lines in their original
+order and wording.
+
+Return strictly a JSON object with the shape:
+{{"summary": "Title:\\n- line 1\\n- line 2"}}
+
+Topic:
+{topic}
+"""
+
+# Topic consolidation: split an overgrown topic into narrower topics, one per distinct
+# sub-theme, each with the linked messages that support it.
+TOPIC_SPLIT = """\
+You are splitting an overgrown topic of a chat group.
+
+The conversation is between two participants: {user_name} (the human) and {assistant_name}
+(the AI). Messages come from either of them — attribute each statement to whoever made it,
+and refer to the participants by name rather than as "the user" or "the AI".
+The user's gender is {user_gender} and the assistant's gender is {assistant_gender}:
+write about them with matching pronouns; when a gender is unspecified, use the
+participant's name or neutral pronouns.
+
+The topic below has grown too broad: it swallows several distinct narrow themes. Split it
+into two or more narrower topics, one per distinct sub-theme. For each new topic, write
+the full text (a short, specific title followed by its additive statement lines) and
+list the ids of the linked messages that support it.
+
+Rules:
+- Produce at least two topics, each narrow (one theme, one topic); never invent content.
+- Every message id you list must come from the linked messages below.
+- Every linked message should support at least one new topic; drop a message only when
+  it fits none of them.
+
+Return strictly a JSON object with the shape:
+{{"topics": [{{"summary": "Title A:\\n- ...", "message_ids": ["id", ...]}}, ...]}}
+
+Topic to split:
+{topic}
+
+Linked messages (id - speaker: text):
+{messages}
+"""
+
+# Topic repair tool: merge two near-duplicate topics into a single one.
+TOPIC_MERGE = """\
+You are merging two topics of a chat group into one.
+
+Both topics below cover the same theme. Produce a single merged topic: the best title
+for the shared theme and an additive body that combines both bodies without duplication,
+keeping the statements attributed. Never invent new content.
+
+Return strictly a JSON object with the shape:
+{{"summary": "Merged title:\\n- ..."}}
+
+Topic A:
+{topic_a}
+
+Topic B:
+{topic_b}
 """

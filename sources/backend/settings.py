@@ -28,6 +28,15 @@ class AppSettings(BaseSettings):
     VISTUI_BATCH_EVENT_MESSAGE_LIMIT: int = 10
     VISTUI_BATCH_TOPIC_MESSAGE_LIMIT: int = 5
     VISTUI_BATCH_FACT_MESSAGE_LIMIT: int = 5
+    # Topic consolidation job: a topic becomes eligible when its linked-message count
+    # AND its body line count both strictly exceed their thresholds; the job processes
+    # up to VISTUI_TOPIC_CONSOLIDATION_LIMIT topics per round, one round every
+    # VISTUI_TOPIC_CONSOLIDATION_INTERVAL_SECONDS (independent of the main batch round).
+    # See documentations/architecture/batch-consolidation.md.
+    VISTUI_TOPIC_TRIM_LINK_THRESHOLD: int = 20
+    VISTUI_TOPIC_TRIM_LINE_THRESHOLD: int = 20
+    VISTUI_TOPIC_CONSOLIDATION_LIMIT: int = 1
+    VISTUI_TOPIC_CONSOLIDATION_INTERVAL_SECONDS: int = 600
 
 
 class InitSettings(BaseSettings):

@@ -123,6 +123,8 @@ A grouping created by a user to hold shared memory across one or more chats. It 
 | `protected_message_count` | Number of most recent messages never added to facts/events/topics until newer messages push them out of the window. Default follows the deployment's `VISTUI_PROTECTED_MESSAGE_COUNT` setting (10). |
 | `user_name` | Display name of the conversation's human participant, substituted into the topic/fact/event prompts so statements are attributed to the right speaker. `null` falls back to "the user". |
 | `assistant_name` | Display name of the AI participant, same substitution. `null` falls back to "the assistant". |
+| `user_gender` | Gender of the human participant, substituted into the prose-writing prompts (topic/fact candidates, topic split) so generated text uses matching pronouns. `null` falls back to "unspecified". |
+| `assistant_gender` | Gender of the AI participant, same substitution. |
 | `max_facts_per_message` | Maximum number of facts a single message can create or update (default 5). |
 | `max_topics_per_message` | Maximum number of topics a single message can create or update (default 5). |
 | `batch_inactivity_seconds` | Seconds of inactivity before the batch worker starts. |
@@ -305,6 +307,9 @@ A Fact links to multiple Messages via `fact_message_links`. The latest linked me
 
 ## Changelog
 
+- 2026-12-13: The chatgroup config gained `user_gender`/`assistant_gender` (genders
+  of the two participants, "unspecified" fallbacks when unset): the prose-writing
+  prompts substitute them so generated text uses matching pronouns.
 - 2026-11-22: All default prompt texts live in `sources/backend/llm/prompts.py`
   (decision-model and chat-model prompts together); ChatGroupPrompts references the
   constants as its field defaults. The `topic_candidate` and `fact_candidate` defaults

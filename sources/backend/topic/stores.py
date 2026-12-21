@@ -1,6 +1,7 @@
 import datetime as dt
 import uuid
 
+from backend.batch.topic_consolidation import requeue_if_overgrown
 from backend.database import with_async_session
 from backend.exceptions import TopicAlreadyExistProblem, TopicNotFoundProblem
 from backend.topic.models import TopicDO, TopicMessageLinkDO
@@ -48,6 +49,9 @@ class TopicStore:
             payload["edited_at"] = dt.datetime.now(dt.timezone.utc)
         for field, value in payload.items():
             setattr(orm_object, field, value)
+        if "full_text" in payload:
+            # A rewritten body may push the topic past the consolidation thresholds.
+            await requeue_if_overgrown(session, orm_object)
         await session.flush()
         await session.refresh(orm_object)
         return await TopicStore._load_with_count(session, orm_object.id)
@@ -73,6 +77,8 @@ class TopicStore:
         query = (
             select(TopicDO, count_expr.label("messages_linked_count"))
             .where(TopicDO.chatgroup_id == chatgroup_id)
+            # Soft-deleted topics are excluded from listings.
+            .where(TopicDO.deleted_at.is_(None))
             .order_by(TopicDO.created_at.desc(), TopicDO.id.desc())
         )
         if cursor is not None:
@@ -96,11 +102,20 @@ class TopicStore:
             await session.flush()
         except IntegrityError as exc:
             raise TopicAlreadyExistProblem(f"Message {message_id} is already linked to topic {topic_id}") from exc
+        # A new link may push the topic past the consolidation thresholds.
+        topic = await session.get(TopicDO, topic_id)
+        if topic is not None:
+            await requeue_if_overgrown(session, topic)
 
     @staticmethod
     async def _load_with_count(session: AsyncSession, topic_id: uuid.UUID) -> TopicInternal | None:
         count_expr = _messages_linked_count()
-        query = select(TopicDO, count_expr.label("messages_linked_count")).where(TopicDO.id == topic_id)
+        query = (
+            select(TopicDO, count_expr.label("messages_linked_count"))
+            .where(TopicDO.id == topic_id)
+            # Soft-deleted topics are retired from the live corpus and gone for every caller.
+            .where(TopicDO.deleted_at.is_(None))
+        )
         res = await session.execute(query)
         row = res.one_or_none()
         return None if row is None else TopicStore._row_to_internal(row)

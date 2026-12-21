@@ -28,7 +28,7 @@ from backend.user.models import UserDO
 from backend.utils.embeddings import embed_texts
 from httpx import AsyncClient
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 
 def _fake_embeddings():
@@ -179,11 +179,11 @@ async def _seed_search_data(
             "I repainted the balcony fence in dark green.",
         ]
         added_messages: list[MessageDO] = []
-        for text in texts:
+        for body in texts:
             message = MessageDO(
                 id=uuid.uuid4(),
                 chat_id=chat.id,
-                full_text=text,
+                full_text=body,
                 role="user",
                 processing_state={
                     "event": ProcessingStatus.WAITING,
@@ -628,3 +628,29 @@ async def test_search_uses_configured_memory_ratio_criteria(client: AsyncClient)
     assert data["memory_ratio"] == {"message": 0.75, "topic": 0.25, "event": 0.0, "fact": 0.0}
     assert _type_counts(data) == {"message": 1, "topic": 1}
     assert data["tokens_used"] == _hit_tokens(data)
+
+
+@pytest.mark.usefixtures("fake_langchain_client")
+async def test_search_excludes_retired_topics(client: AsyncClient):
+    """A soft-deleted (retired) topic must not surface in search results."""
+    ids = await _seed_search_data()
+    assert (await client.post("/admin/batch/trigger")).status_code == 200
+    assert (await client.post("/admin/batch/trigger")).status_code == 200
+
+    token = await login(client, "test@example.com", "devpassword123")
+    headers = {"Authorization": f"Bearer {token}"}
+    url = f"/api/v1/chatgroups/{ids['chatgroup_id']}/search"
+    response = await client.get(url, params={"q": "hiking", "k": 50}, headers=headers)
+    assert response.status_code == 200
+    topic_hits = [hit for hit in response.json()["hits"] if hit["type"] == "topic"]
+    assert topic_hits
+    retired_id = topic_hits[0]["id"]
+
+    async with get_async_sessionmaker()() as session, session.begin():
+        await session.execute(text("UPDATE topic SET deleted_at = now() WHERE id = :id"), {"id": retired_id})
+
+    response = await client.get(url, params={"q": "hiking", "k": 50}, headers=headers)
+    assert response.status_code == 200
+    hit_ids = {hit["id"] for hit in response.json()["hits"]}
+    assert retired_id not in hit_ids
+    assert {hit["id"] for hit in topic_hits[1:]} <= hit_ids  # live topics still match

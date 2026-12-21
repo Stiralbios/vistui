@@ -895,6 +895,7 @@ async def test_candidate_prompts_fall_back_to_generic_participant_names():
     assert "the user (the human)" in prompt
     assert "the assistant (the AI)" in prompt
     assert "New message from the user:" in prompt
+    assert "The user's gender is unspecified and the assistant's gender is unspecified" in prompt
 
 
 @pytest.mark.usefixtures("fake_langchain_client")
@@ -1292,3 +1293,27 @@ async def test_seed_demo_chat():
             assert "salience" not in message.processing_state
             assert message.embedding is None
             assert message.salience_score is None
+
+
+@pytest.mark.usefixtures("fake_langchain_client")
+async def test_candidate_prompts_render_participant_genders():
+    """The chatgroup's participant genders reach the topic and fact prompts, so the
+    generated prose uses matching pronouns."""
+    chat_calls: list[dict] = []
+    async with get_async_sessionmaker()() as session, session.begin():
+        _, chat = await _make_test_chat(
+            session,
+            config={
+                "user_name": "Aurélien",
+                "assistant_name": "Glas",
+                "user_gender": "male",
+                "assistant_gender": "female",
+            },
+        )
+        await _add_message(session, chat.id, "Gender context message")
+
+    with patch("backend.llm.provider.ChatOpenAI", _fake_chat_model(calls=chat_calls)):
+        assert await TopicPipeline.run_round() == 1
+
+    prompt = " ".join(chat_calls[0]["prompt"].split())
+    assert "The user's gender is male and the assistant's gender is female" in prompt
