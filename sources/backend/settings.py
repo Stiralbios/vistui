@@ -17,15 +17,15 @@ class AppSettings(BaseSettings):
     # added to facts/events/topics until newer messages push them out of the window.
     # ChatGroups can override it per group via their config's protected_message_count.
     VISTUI_PROTECTED_MESSAGE_COUNT: int = 10
-    VISTUI_BATCH_INTERVAL_SECONDS: int = 60
+    VISTUI_BATCH_INTERVAL_SECONDS: int = 20
     # Batch worker: per-round work limits. Salience stages select on their NULL-column
     # queues; the consolidation stages (event/topic/fact) process messages one by one,
     # up to their limit per round. Embeddings are now computed synchronously on
     # create/update, so no standalone embedding stage remains. See
     # documentations/architecture/batch-consolidation.md.
     VISTUI_BATCH_SALIENCE_LIMIT: int = 5
-    VISTUI_BATCH_MEMORY_SALIENCE_LIMIT: int = 32
-    VISTUI_BATCH_EVENT_MESSAGE_LIMIT: int = 10
+    VISTUI_BATCH_MEMORY_SALIENCE_LIMIT: int = 15
+    VISTUI_BATCH_EVENT_MESSAGE_LIMIT: int = 5
     VISTUI_BATCH_TOPIC_MESSAGE_LIMIT: int = 5
     VISTUI_BATCH_FACT_MESSAGE_LIMIT: int = 5
     # Topic consolidation job: a topic becomes eligible when its linked-message count
@@ -33,10 +33,10 @@ class AppSettings(BaseSettings):
     # up to VISTUI_TOPIC_CONSOLIDATION_LIMIT topics per round, one round every
     # VISTUI_TOPIC_CONSOLIDATION_INTERVAL_SECONDS (independent of the main batch round).
     # See documentations/architecture/batch-consolidation.md.
-    VISTUI_TOPIC_TRIM_LINK_THRESHOLD: int = 20
+    VISTUI_TOPIC_TRIM_LINK_THRESHOLD: int = 25
     VISTUI_TOPIC_TRIM_LINE_THRESHOLD: int = 20
-    VISTUI_TOPIC_CONSOLIDATION_LIMIT: int = 1
-    VISTUI_TOPIC_CONSOLIDATION_INTERVAL_SECONDS: int = 600
+    VISTUI_TOPIC_CONSOLIDATION_LIMIT: int = 5
+    VISTUI_TOPIC_CONSOLIDATION_INTERVAL_SECONDS: int = 60
 
 
 class InitSettings(BaseSettings):

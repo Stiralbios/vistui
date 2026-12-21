@@ -8,22 +8,6 @@ ranking_formulas:
     max(vector_score, bm25_score) * salience * link_weight(linked_count)
 
 providers:
-  local-ollama:
-    base_url: "http://192.168.9.137:11434/v1"
-    api_key_env: "OLLAMA_API_KEY"
-    # Direct path to the ollama box, kept as a fallback for decision calls (d3:4b
-    # takes ~5-10s per scored element and a cold start on the first call of a burst).
-    timeout_seconds: 120
-  # cloud-ollama:
-  #   base_url: "https://ollama.com/v1"
-  #   api_key_env: "OLLAMA_CLOUD_TOKEN"
-  #   timeout_seconds: 120
-  # gomodel is an OpenAI-compatible proxy in front of several ollama upstreams:
-  #   - "ollama_yople/*": our own ollama box (same host as local-ollama, reached via the proxy)
-  #   - "strata_toaster/*": the toaster PC on another network, not reachable directly
-  #   - "ollama_yople_decisions/*" and "ollama_cloud_decisions/*": System One models,
-  #     reached through the proxy's /v1/systemone endpoint
-  # Requires GOMODEL_TOKEN in the environment.
   gomodel:
     base_url: "https://gomodel.eagal.org/v1"
     api_key_env: "GOMODEL_TOKEN"
@@ -36,7 +20,7 @@ defaults_models:
     dimensions: 768
   llm:
     provider: "gomodel"
-    model: "strata_toaster/iq3_xxs"
+    model: "ollama_cloud/gemma4:31b"
     temperature: 0.0
     max_tokens: 4096
   # Decision models answer typed questions on ollama's System One endpoint
@@ -64,10 +48,10 @@ overrides_models:
   # Generation task: summarize an event's full message list.
   event_summary:
     provider: "gomodel"
-    model: "strata_toaster/iq3_xxs"
+    model: "ollama_cloud/gemma4:31b"
   topic_candidate:
     provider: "gomodel"
-    model: "strata_toaster/iq3_xxs"
+    model: "ollama_cloud/gemma4:31b"
   fact_candidate:
     provider: "gomodel"
-    model: "strata_toaster/iq3_xxs"
+    model: "ollama_cloud/gemma4:31b"
