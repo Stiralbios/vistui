@@ -20,6 +20,7 @@ from backend.database import get_async_sessionmaker
 from backend.event.models import EventDO, EventMessageLinkDO
 from backend.fact.models import FactDO, FactMessageLinkDO
 from backend.llm import Provider
+from backend.llm.json_content import parse_model_json
 from backend.llm.prompts import FACT_CANDIDATE, TOPIC_CANDIDATE
 from backend.llm.provider import ChatError, ChoiceQuestion
 from backend.message.constants import MessageRole, ProcessingStatus
@@ -129,9 +130,8 @@ async def _chat_json_plain(provider: Provider, messages: list[dict[str, str]], t
     explicit JSON instructions, so we request plain text and parse the JSON ourselves.
     """
     raw = await provider.chat(messages, task=task, json_mode=False)
-    content = raw if isinstance(raw, str) else str(raw)
     try:
-        return json.loads(content)
+        return parse_model_json(raw if isinstance(raw, str) else str(raw))
     except json.JSONDecodeError as exc:
         raise ChatError(f"Invalid JSON from chat model: {exc}") from exc
 

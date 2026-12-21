@@ -9,6 +9,7 @@ from backend.llm.config import (
     ProviderSpec,
     get_provider_config,
 )
+from backend.llm.json_content import parse_model_json
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from loguru import logger
@@ -234,7 +235,7 @@ class Provider:
             max_tokens=max_tokens,
         )
         try:
-            return json.loads(content)
+            return parse_model_json(content)
         except json.JSONDecodeError as exc:
             logger.error(f"Failed to parse LLM JSON response: {content}")
             raise ChatError(f"Invalid JSON from chat model: {exc}") from exc

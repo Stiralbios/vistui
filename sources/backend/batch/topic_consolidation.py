@@ -19,6 +19,7 @@ from backend.chatgroup.models import ChatGroupDO
 from backend.chatgroup.schemas import ChatGroupPrompts
 from backend.database import get_async_sessionmaker
 from backend.exceptions import TopicNotAllowedProblem, TopicNotFoundProblem
+from backend.llm.json_content import parse_model_json
 from backend.llm.prompts import DEFAULT_TOPIC_SPLIT_CHECK_CRITERIA
 from backend.llm.provider import ChatError, ChoiceQuestion, Provider
 from backend.message.constants import MessageRole
@@ -130,7 +131,7 @@ async def _chat_json(provider: Provider, content: str, task: str) -> object:
     when json_object mode is used)."""
     raw = await provider.chat([{"role": "user", "content": content}], task=task, json_mode=False)
     try:
-        return json.loads(raw if isinstance(raw, str) else str(raw))
+        return parse_model_json(raw if isinstance(raw, str) else str(raw))
     except json.JSONDecodeError as exc:
         raise ChatError(f"Invalid JSON from chat model: {exc}") from exc
 
