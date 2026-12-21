@@ -16,7 +16,7 @@ router = APIRouter(prefix="/api/v1/chatgroups", tags=["search"])
 @router.get("/{chatgroup_id}/search", response_model=SearchResponse)
 async def search(
     chatgroup_id: uuid.UUID,
-    q: Annotated[str, Query(min_length=1, max_length=512, pattern=r"\S")],
+    q: Annotated[str, Query(min_length=1, pattern=r"\S")],
     current_user: Annotated[UserInternal, Depends(get_current_active_user)],
     k: Annotated[int, Query(ge=1, le=100)] = 20,
     token_budget: Annotated[int | None, Query(ge=1)] = None,

@@ -365,6 +365,26 @@ async def test_search_endpoint_requires_auth(client: AsyncClient):
     assert response.status_code == 401
 
 
+async def test_search_accepts_long_query(client: AsyncClient):
+    """`q` has no length limit: a query of several thousand characters is parsed by
+    the BM25 channel and embedded whole, and comes back unchanged in the response."""
+    ids = await _seed_search_data()
+    token = await login(client, "test@example.com", "devpassword123")
+    q = "hiking trail boots " * 300
+    assert len(q) > 5000
+
+    response = await client.get(
+        f"/api/v1/chatgroups/{ids['chatgroup_id']}/search",
+        params={"q": q},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["q"] == q
+    message_hits = [hit for hit in data["hits"] if hit["type"] == "message"]
+    assert len(message_hits) == 10
+
+
 @pytest.mark.usefixtures("fake_langchain_client")
 async def test_search_endpoint_survives_query_syntax(client: AsyncClient):
     """The BM25 channel runs the query through ParadeDB's query-string parser: raw Lucene
