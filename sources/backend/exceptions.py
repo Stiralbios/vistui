@@ -19,6 +19,7 @@ class Entity(StrEnum):
     TOPIC = auto()
     FACT = auto()
     RANKING_FORMULA = auto()
+    TOKEN = auto()
 
 
 class BaseProblem(Exception):
@@ -168,3 +169,15 @@ class RankingFormulaInvalidProblem(BaseProblem):
     kind = ProblemKind.INVALID
     status = status.HTTP_422_UNPROCESSABLE_ENTITY
     entity = Entity.RANKING_FORMULA
+
+
+class TokenNotFoundProblem(BaseProblem):
+    kind = ProblemKind.NOT_FOUND
+    status = status.HTTP_404_NOT_FOUND
+    entity = Entity.TOKEN
+
+
+class TokenNotAllowedProblem(BaseProblem):
+    kind = ProblemKind.NOT_ALLOWED
+    status = status.HTTP_403_FORBIDDEN
+    entity = Entity.TOKEN
