@@ -223,7 +223,6 @@ __marimo__/
 # Devbox / uv / node
 .devbox/
 node_modules/
-uv.lock
 
 # pre-commit
 .pre-commit/
