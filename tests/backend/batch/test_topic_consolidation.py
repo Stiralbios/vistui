@@ -180,8 +180,8 @@ async def _make_topic(
     chat,
     *,
     title="Overgrown topic",
-    links=21,
-    body_lines=21,
+    links=26,
+    body_lines=26,
     consolidated=False,
     deleted=False,
     embedding=None,
@@ -189,7 +189,7 @@ async def _make_topic(
     salience_score=0.5,
 ):
     """Insert one topic with `links` linked messages and a `body_lines`-line body.
-    Defaults sit just above both eligibility thresholds (strictly greater than 20)."""
+    Defaults sit just above both eligibility thresholds (strictly greater than 20/25)."""
     now = created_at or dt.datetime.now(dt.timezone.utc)
     topic = TopicDO(
         id=uuid.uuid4(),
@@ -230,15 +230,16 @@ def _split_content(proposals: list[dict]) -> str:
 def test_consolidation_settings_defaults():
     """The consolidation thresholds and scheduling knobs exist with the plan's defaults."""
     settings = AppSettings()
-    assert settings.VISTUI_TOPIC_TRIM_LINK_THRESHOLD == 20
+    assert settings.VISTUI_TOPIC_TRIM_LINK_THRESHOLD == 25
     assert settings.VISTUI_TOPIC_TRIM_LINE_THRESHOLD == 20
-    assert settings.VISTUI_TOPIC_CONSOLIDATION_LIMIT == 1
-    assert settings.VISTUI_TOPIC_CONSOLIDATION_INTERVAL_SECONDS == 600
+    assert settings.VISTUI_TOPIC_CONSOLIDATION_LIMIT == 5
+    assert settings.VISTUI_TOPIC_CONSOLIDATION_INTERVAL_SECONDS == 60
 
 
-async def test_round_selects_oldest_eligible_topic():
+async def test_round_selects_oldest_eligible_topic(monkeypatch):
     """Eligibility needs both thresholds crossed (strictly greater), consolidated FALSE
     and no soft delete; the oldest eligible topic is processed first."""
+    monkeypatch.setenv("VISTUI_TOPIC_CONSOLIDATION_LIMIT", "1")
     decide_calls: list[dict] = []
     async with get_async_sessionmaker()() as session, session.begin():
         chatgroup, chat = await _make_test_chat(session)
@@ -250,7 +251,7 @@ async def test_round_selects_oldest_eligible_topic():
             session, chatgroup, chat, title="Consolidated", consolidated=True, created_at=base + dt.timedelta(hours=1)
         )
         # Below the line threshold (exactly 20 body lines): not eligible.
-        await _make_topic(session, chatgroup, chat, title="Too few lines", body_lines=20, links=21)
+        await _make_topic(session, chatgroup, chat, title="Too few lines", body_lines=20, links=26)
         # Below the link threshold (exactly 20 links): not eligible.
         await _make_topic(session, chatgroup, chat, title="Too few links", links=20)
         # Soft-deleted: not part of the corpus anymore.
@@ -317,9 +318,9 @@ async def test_decision_payload_and_skip_action():
     assert question.instructions == "Narrow the overgrown topic."
     assert question.criteria == {"split": "Two or more themes.", "trim": "Filler only.", "skip": "Fine."}
     assert call["state"]["topic"] == _decision_preview(topic.full_text)
-    assert "... (12 more lines)" in call["state"]["topic"]
-    assert call["state"]["linked_message_count"] == 21
-    assert call["state"]["body_line_count"] == 21
+    assert "... (17 more lines)" in call["state"]["topic"]
+    assert call["state"]["linked_message_count"] == 26
+    assert call["state"]["body_line_count"] == 26
 
     async with get_async_sessionmaker()() as session, session.begin():
         refreshed = await session.get(TopicDO, topic.id)
@@ -328,7 +329,7 @@ async def test_decision_payload_and_skip_action():
         assert refreshed.consolidated_at is not None
         assert refreshed.full_text == topic.full_text
         assert refreshed.deleted_at is None
-        assert len(await _linked_message_ids(session, topic.id)) == 21
+        assert len(await _linked_message_ids(session, topic.id)) == 26
 
 
 async def test_decision_tie_resolves_to_skip():
@@ -391,7 +392,7 @@ async def test_trim_rewrites_topic():
         assert refreshed.consolidated is True
         assert refreshed.consolidated_at is not None
         assert refreshed.deleted_at is None
-        assert len(await _linked_message_ids(session, topic.id)) == 21
+        assert len(await _linked_message_ids(session, topic.id)) == 26
 
 
 async def test_trim_opted_out_chatgroup_keeps_null_salience():
@@ -476,10 +477,10 @@ async def test_split_creates_topics_and_retires_original():
     assert len(chat_calls) == 1
     prompt = " ".join(chat_calls[0]["prompt"].split())
     assert "Aurélien (the human)" in prompt
-    assert "Glas (the AI)" in prompt
+    assert "Glas (the AI/assistant)" in prompt
     assert "Split me:" in prompt
-    assert "The user's gender is unspecified and the assistant's gender is unspecified" in prompt
-    assert f"- {messages[0].id} - Aurélien: Split me source 0" in prompt
+    assert "Use the participant's name instead of pronouns." in prompt
+    assert f"- {messages[0].id} - Aurélien (user): Split me source 0" in prompt
 
     async with get_async_sessionmaker()() as session, session.begin():
         live = list(
@@ -540,7 +541,7 @@ async def test_split_with_single_proposal_treated_as_skip():
         assert refreshed.consolidated_at is not None
         assert refreshed.deleted_at is None
         assert refreshed.full_text == topic.full_text
-        assert len(await _linked_message_ids(session, topic.id)) == 21
+        assert len(await _linked_message_ids(session, topic.id)) == 26
         live = list(
             (
                 await session.execute(
@@ -882,9 +883,9 @@ async def test_topic_pipeline_update_requeues_overgrown_topic():
     async with get_async_sessionmaker()() as session, session.begin():
         refreshed = await session.get(TopicDO, topic.id)
         assert refreshed is not None
-        assert refreshed.consolidated is False  # re-queued: the link made it 22 links
+        assert refreshed.consolidated is False  # re-queued: the link made it 27 links
         assert refreshed.full_text == long_update
-        assert len(await _linked_message_ids(session, topic.id)) == 22
+        assert len(await _linked_message_ids(session, topic.id)) == 27
 
 
 async def test_topic_pipeline_update_below_thresholds_stays_consolidated():
@@ -961,7 +962,7 @@ async def test_api_link_message_requeues_overgrown_topic(client):
             .scalars()
             .all()
         )
-        for link in links[20:]:
+        for link in links[25:]:
             await session.delete(link)
         await session.flush()
 
@@ -977,7 +978,7 @@ async def test_api_link_message_requeues_overgrown_topic(client):
     async with get_async_sessionmaker()() as session, session.begin():
         refreshed = await session.get(TopicDO, topic.id)
         assert refreshed is not None
-        assert len(await _linked_message_ids(session, topic.id)) == 21
+        assert len(await _linked_message_ids(session, topic.id)) == 26
         assert refreshed.consolidated is False
 
 
@@ -1076,9 +1077,9 @@ def test_decision_preview_caps_long_bodies():
     assert "- line 10" not in preview
 
 
-async def test_split_prompt_renders_participant_genders():
-    """The split prompt carries the chatgroup's participant genders so the proposed
-    sub-topic bodies use matching pronouns."""
+async def test_split_prompt_asks_for_participant_names():
+    """The split prompt asks the model to refer to participants by name instead of
+    guessing pronouns."""
     chat_calls: list[dict] = []
     async with get_async_sessionmaker()() as session, session.begin():
         chatgroup, chat = await _make_test_chat(
@@ -1101,4 +1102,4 @@ async def test_split_prompt_renders_participant_genders():
         assert await TopicConsolidationPipeline.run_round() == 1
 
     prompt = " ".join(chat_calls[0]["prompt"].split())
-    assert "The user's gender is male and the assistant's gender is female" in prompt
+    assert "Use the participant's name instead of pronouns." in prompt

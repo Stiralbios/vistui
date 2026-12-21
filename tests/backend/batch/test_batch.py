@@ -218,7 +218,7 @@ async def test_consolidation_round_limit_settings():
     """The consolidation stages share the per-round message-limit pattern of the
     batch stages: each round processes up to its limit of the oldest waiting messages."""
     settings = AppSettings()
-    assert settings.VISTUI_BATCH_EVENT_MESSAGE_LIMIT == 10
+    assert settings.VISTUI_BATCH_EVENT_MESSAGE_LIMIT == 5
     assert settings.VISTUI_BATCH_TOPIC_MESSAGE_LIMIT == 5
     assert settings.VISTUI_BATCH_FACT_MESSAGE_LIMIT == 5
 
@@ -265,7 +265,11 @@ async def test_salience_pipeline_scores_messages():
         assert question.instructions == (
             "Judge how much the message in the state is worth remembering for future conversations."
         )
-        assert call["state"]["message"] == {"role": message.role, "text": message.full_text}
+        assert call["state"]["message"] == {
+            "speaker": "the user",
+            "role": message.role,
+            "text": message.full_text,
+        }
         assert "chatgroup" in call["state"]
 
     async with get_async_sessionmaker()() as session, session.begin():
@@ -274,6 +278,38 @@ async def test_salience_pipeline_scores_messages():
             assert updated is not None
             assert updated.salience_score == 1.0  # rubric score 4 of 4 levels
             assert "salience" not in updated.processing_state
+
+
+async def test_salience_state_carries_speaker_and_role():
+    """The salience decision state names the speaker, not just the raw role: the
+    chatgroup's participant names resolve user/assistant messages, and system
+    messages are named by role because they belong to neither participant."""
+    calls: list[dict] = []
+    async with get_async_sessionmaker()() as session, session.begin():
+        _, chat = await _make_test_chat(session, config={"user_name": "Aurélien", "assistant_name": "Glas"})
+        user_message = await _add_message(session, chat.id, "Human message")
+        assistant_message = await _add_message(session, chat.id, "AI message", role=MessageRole.ASSISTANT)
+        system_message = await _add_message(session, chat.id, "System message", role=MessageRole.SYSTEM)
+
+    with patch.object(Provider, "decide", _fake_decide(calls=calls)):
+        assert await SaliencePipeline.run_round() == 3
+
+    by_text = {call["state"]["message"]["text"]: call["state"]["message"] for call in calls}
+    assert by_text[user_message.full_text] == {
+        "speaker": "Aurélien",
+        "role": "user",
+        "text": user_message.full_text,
+    }
+    assert by_text[assistant_message.full_text] == {
+        "speaker": "Glas",
+        "role": "assistant",
+        "text": assistant_message.full_text,
+    }
+    assert by_text[system_message.full_text] == {
+        "speaker": "system",
+        "role": "system",
+        "text": system_message.full_text,
+    }
 
 
 async def test_salience_pipeline_custom_prompt_and_rubric():
@@ -516,6 +552,7 @@ async def test_event_pipeline_boundary_decision_payload():
                 "event_boundary": "Relate the message to the last event.",
                 "event_boundary_criteria": {"extend": "Continues.", "new": "Starts.", "mixed": "Spans."},
             },
+            config={"user_name": "Aurélien", "assistant_name": "Glas"},
         )
         first = await _add_message(session, chat.id, "First event message")
         second = await _add_message(session, chat.id, "Second event message", prev_id=first.id)
@@ -536,6 +573,7 @@ async def test_event_pipeline_boundary_decision_payload():
     assert call["state"]["last_event"]["start_at"] == first.created_at.isoformat()
     assert call["state"]["last_event"]["end_at"] == first.created_at.isoformat()
     assert call["state"]["message"] == {
+        "speaker": "Aurélien",
         "role": second.role,
         "text": second.full_text,
         "created_at": second.created_at.isoformat(),
@@ -857,8 +895,8 @@ async def test_topic_pipeline_attributes_speaker_and_participant_names():
 
     prompt = " ".join(chat_calls[0]["prompt"].split())
     assert "Aurélien (the human)" in prompt
-    assert "Glas (the AI)" in prompt
-    assert "New message from Glas:" in prompt
+    assert "Glas (the AI/assistant)" in prompt
+    assert "New message from Glas (assistant):" in prompt
     assert "I used to ride horses" in prompt
 
 
@@ -875,8 +913,8 @@ async def test_fact_pipeline_attributes_speaker_and_participant_names():
 
     prompt = " ".join(chat_calls[0]["prompt"].split())
     assert "Aurélien (the human)" in prompt
-    assert "Glas (the AI)" in prompt
-    assert "New message from Aurélien:" in prompt
+    assert "Glas (the AI/assistant)" in prompt
+    assert "New message from Aurélien (user):" in prompt
 
 
 @pytest.mark.usefixtures("fake_langchain_client")
@@ -893,9 +931,9 @@ async def test_candidate_prompts_fall_back_to_generic_participant_names():
 
     prompt = " ".join(chat_calls[0]["prompt"].split())
     assert "the user (the human)" in prompt
-    assert "the assistant (the AI)" in prompt
-    assert "New message from the user:" in prompt
-    assert "The user's gender is unspecified and the assistant's gender is unspecified" in prompt
+    assert "the assistant (the AI/assistant)" in prompt
+    assert "New message from the user (user):" in prompt
+    assert "Use the participant's name instead of pronouns." in prompt
 
 
 @pytest.mark.usefixtures("fake_langchain_client")
@@ -915,8 +953,26 @@ async def test_event_summary_renders_participant_names():
         assert await EventPipeline.run_round() == 2
 
     assert len(chat_calls) == 2
-    assert "- Aurélien: Human speaks" in chat_calls[0]["prompt"]
-    assert "- Glas: AI speaks" in chat_calls[1]["prompt"]
+    assert "- Aurélien (user): Human speaks" in chat_calls[0]["prompt"]
+    assert "- Glas (assistant): AI speaks" in chat_calls[1]["prompt"]
+
+
+@pytest.mark.usefixtures("fake_langchain_client")
+async def test_event_summary_labels_system_messages_by_role():
+    """System messages belong to neither participant: the summary's message list
+    labels them by role instead of borrowing a participant name."""
+    chat_calls: list[dict] = []
+    async with get_async_sessionmaker()() as session, session.begin():
+        _, chat = await _make_test_chat(session, config={"user_name": "Aurélien", "assistant_name": "Glas"})
+        await _add_message(session, chat.id, "Narrator rules", role=MessageRole.SYSTEM)
+
+    with (
+        patch.object(Provider, "decide", _fake_decide(choice="new")),
+        patch("backend.llm.provider.ChatOpenAI", _fake_chat_model(calls=chat_calls)),
+    ):
+        assert await EventPipeline.run_round() == 1
+
+    assert "- system: Narrator rules" in chat_calls[0]["prompt"]
 
 
 @pytest.mark.usefixtures("fake_langchain_client")
@@ -1296,9 +1352,9 @@ async def test_seed_demo_chat():
 
 
 @pytest.mark.usefixtures("fake_langchain_client")
-async def test_candidate_prompts_render_participant_genders():
-    """The chatgroup's participant genders reach the topic and fact prompts, so the
-    generated prose uses matching pronouns."""
+async def test_candidate_prompts_ask_for_participant_names():
+    """The chat prompts ask the model to refer to participants by name instead of
+    guessing pronouns."""
     chat_calls: list[dict] = []
     async with get_async_sessionmaker()() as session, session.begin():
         _, chat = await _make_test_chat(
@@ -1316,4 +1372,4 @@ async def test_candidate_prompts_render_participant_genders():
         assert await TopicPipeline.run_round() == 1
 
     prompt = " ".join(chat_calls[0]["prompt"].split())
-    assert "The user's gender is male and the assistant's gender is female" in prompt
+    assert "Use the participant's name instead of pronouns." in prompt

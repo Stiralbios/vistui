@@ -113,11 +113,9 @@ TOPIC_CANDIDATE = """\
 You are maintaining the topics of a chat group.
 
 The conversation is between two participants: {user_name} (the human) and {assistant_name}
-(the AI). Messages come from either of them — attribute each statement to whoever made it,
+(the AI/assistant). Messages come from either of them — attribute each statement to whoever made it,
 and refer to the participants by name rather than as "the user" or "the AI".
-The user's gender is {user_gender} and the assistant's gender is {assistant_gender}:
-write about them with matching pronouns; when a gender is unspecified, use the
-participant's name or neutral pronouns.
+Use the participant's name instead of pronouns.
 
 A topic is the running summary of ONE specific recurring theme of the conversation: a short,
 specific title followed by an additive list of statements, shaped like:
@@ -166,11 +164,9 @@ FACT_CANDIDATE = """\
 You are maintaining the facts of a chat group.
 
 The conversation is between two participants: {user_name} (the human) and {assistant_name}
-(the AI). Messages come from either of them — attribute each statement to whoever made it,
+(the AI/assistant). Messages come from either of them — attribute each statement to whoever made it,
 and refer to the participants by name rather than as "the user" or "the AI".
-The user's gender is {user_gender} and the assistant's gender is {assistant_gender}:
-write about them with matching pronouns; when a gender is unspecified, use the
-participant's name or neutral pronouns.
+Use the participant's name instead of pronouns.
 
 A fact is a small snippet describing the current state of ONE specific thing about a
 participant or the world: a short title followed by the current state, shaped like:
@@ -239,11 +235,9 @@ TOPIC_SPLIT = """\
 You are splitting an overgrown topic of a chat group.
 
 The conversation is between two participants: {user_name} (the human) and {assistant_name}
-(the AI). Messages come from either of them — attribute each statement to whoever made it,
+(the AI/assistant). Messages come from either of them — attribute each statement to whoever made it,
 and refer to the participants by name rather than as "the user" or "the AI".
-The user's gender is {user_gender} and the assistant's gender is {assistant_gender}:
-write about them with matching pronouns; when a gender is unspecified, use the
-participant's name or neutral pronouns.
+Use the participant's name instead of pronouns.
 
 The topic below has grown too broad: it swallows several distinct narrow themes. Split it
 into two or more narrower topics, one per distinct sub-theme. For each new topic, write

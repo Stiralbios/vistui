@@ -162,7 +162,7 @@ appended; the title can be reworded) — so the theme's evolution stays visible 
 3. Send the message and the top matching topics to the `topic_candidate` LLM prompt. The
    rendered prompt introduces both participants by name (chatgroup config
    `user_name`/`assistant_name`, generic fallbacks when unset) and attributes the new
-   message to its speaker.
+   message to its speaker (`Name (role)`).
 4. The LLM returns a list of actions: create a new topic, update an existing topic with its
    complete new text (the body only grows: earlier lines kept, new ones appended; the title
    can be reworded), or skip a topic.
@@ -192,7 +192,7 @@ updates: once the updating message is outside the window, the fact can be rewrit
 2. Search existing Facts in the ChatGroup by embedding similarity.
 3. Send the message and the top matching facts to the `fact_candidate` LLM prompt. The
    rendered prompt introduces both participants by name and attributes the new message to
-   its speaker, like the topic candidate prompt.
+   its speaker (`Name (role)`), like the topic candidate prompt.
 4. The LLM returns a list of actions: create a new fact, update an existing fact with its
    replacement text (the new current state), or skip a fact.
 
@@ -235,8 +235,8 @@ numbers — so a small-context decision model never receives a full body:
   synchronously, the salience is scored synchronously, the links stay untouched, and
   the pass is marked complete.
 - **split** — the `topic_split` prompt (speaker attribution applies: participant
-  names, message list with ids and speakers) proposes narrower topics, each with the
-  ids of the linked messages that support it. Fewer than two proposals are a skip.
+  names, message list with ids and `Name (role)` speakers) proposes narrower topics,
+  each with the ids of the linked messages that support it. Fewer than two proposals are a skip.
   Each proposal is embedded and checked against the nearest live topics of the same
   ChatGroup (`topic_split_check` prompt, `same_as_N` criteria map to the candidates
   by distance, `distinct` otherwise): a match appends only the genuinely new body
@@ -357,6 +357,9 @@ Status response:
 
 ## Changelog
 
+- 2026-12-21: Speaker labels are role-aware: the chat prompts attribute each message as
+  `Name (role)` (`system` for system messages), and the `salience` and
+  `event_boundary` decision states carry the message's `speaker` next to its `role`.
 - 2026-11-22 (issue 007): Events are built by a streaming pipeline: for each waiting
   message a decision-model call (`event_boundary`) answers the boundary question
   extend/new/mixed against the chat's last event, and summaries are always rebuilt

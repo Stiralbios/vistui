@@ -135,10 +135,10 @@ A grouping created by a user to hold shared memory across one or more chats. It 
 | `memory_ratio` | Category distribution used verbatim when the decision-model ratio is disabled or unusable. |
 | `use_llm_memory_ratio` | If `true`, ask the decision model for the ratio on every search. If `false`, use `memory_ratio`. |
 | `protected_message_count` | Number of most recent messages never added to facts/events/topics until newer messages push them out of the window. Default follows the deployment's `VISTUI_PROTECTED_MESSAGE_COUNT` setting (10). |
-| `user_name` | Display name of the conversation's human participant, substituted into the topic/fact/event prompts so statements are attributed to the right speaker. `null` falls back to "the user". |
+| `user_name` | Display name of the conversation's human participant, rendered into the topic/fact/event prompts as `Name (role)` speaker labels. `null` falls back to "the user". |
 | `assistant_name` | Display name of the AI participant, same substitution. `null` falls back to "the assistant". |
-| `user_gender` | Gender of the human participant, substituted into the prose-writing prompts (topic/fact candidates, topic split) so generated text uses matching pronouns. `null` falls back to "unspecified". |
-| `assistant_gender` | Gender of the AI participant, same substitution. |
+| `user_gender` | Gender of the human participant, available to custom prompt templates as `{user_gender}`. The default candidate/split prompts ask for names instead of pronouns. `null` falls back to "unspecified". |
+| `assistant_gender` | Gender of the AI participant, available the same way. |
 | `max_facts_per_message` | Maximum number of facts a single message can create or update (default 5). |
 | `max_topics_per_message` | Maximum number of topics a single message can create or update (default 5). |
 | `batch_inactivity_seconds` | Seconds of inactivity before the batch worker starts. |
@@ -158,7 +158,7 @@ A grouping created by a user to hold shared memory across one or more chats. It 
 | `topic_candidate` | Maintain the chatgroup's topics — titled, additive running summaries of recurring themes; an update returns the complete new text (the body only grows: earlier lines kept, new ones appended; the title can be reworded). |
 | `fact_candidate` | Maintain the chatgroup's facts — titled current-state snippets; an update fully replaces the body (the title can be reworded), and a changed truth replaces the old fact instead of coexisting with it. |
 
-At creation, `prompts`, `ranking_formula`, and `config` are copied from system defaults unless explicitly supplied. The `topic_candidate`, `fact_candidate` and `event_summary` templates are formatted with the chatgroup's participant names (`config.user_name` / `config.assistant_name`, generic fallbacks when unset) and each message is attributed to its speaker, so statements are credited to whoever made them.
+At creation, `prompts`, `ranking_formula`, and `config` are copied from system defaults unless explicitly supplied. The `topic_candidate`, `fact_candidate` and `event_summary` templates are formatted with the chatgroup's participant names (`config.user_name` / `config.assistant_name`, generic fallbacks when unset) and each message is rendered as `Name (role)` (system messages as `system`), so statements are credited to whoever made them.
 
 ### Chat
 

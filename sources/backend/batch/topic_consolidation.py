@@ -13,6 +13,7 @@ import datetime as dt
 import json
 import uuid
 
+from backend.batch.participants import participant_genders, participant_names, speaker_label
 from backend.batch.salience import score_text
 from backend.batch.status import batch_status
 from backend.chatgroup.models import ChatGroupDO
@@ -22,7 +23,6 @@ from backend.exceptions import TopicNotAllowedProblem, TopicNotFoundProblem
 from backend.llm.json_content import parse_model_json
 from backend.llm.prompts import DEFAULT_TOPIC_SPLIT_CHECK_CRITERIA
 from backend.llm.provider import ChatError, ChoiceQuestion, Provider
-from backend.message.constants import MessageRole
 from backend.message.models import MessageDO
 from backend.settings import AppSettings
 from backend.topic.models import TopicDO, TopicMessageLinkDO
@@ -167,27 +167,6 @@ def _split_proposals(response: object) -> list[_SplitProposal]:
     return proposals
 
 
-def _participant_names(chatgroup: ChatGroupDO) -> tuple[str, str]:
-    """Display names of the two participants (the speaker-attribution prompt of
-    Phase 6)."""
-    user_name = chatgroup.config.get("user_name") or "the user"
-    assistant_name = chatgroup.config.get("assistant_name") or "the assistant"
-    return user_name, assistant_name
-
-
-def _participant_genders(chatgroup: ChatGroupDO) -> tuple[str, str]:
-    """Resolve the genders of the two participants from the chatgroup config; unset
-    genders fall back to 'unspecified'."""
-    user_gender = chatgroup.config.get("user_gender") or "unspecified"
-    assistant_gender = chatgroup.config.get("assistant_gender") or "unspecified"
-    return user_gender, assistant_gender
-
-
-def _speaker_name(message: MessageDO, user_name: str, assistant_name: str) -> str:
-    """Display name of the participant who sent the message."""
-    return assistant_name if message.role == MessageRole.ASSISTANT else user_name
-
-
 async def _link_message(session: AsyncSession, topic_id: uuid.UUID, message_id: uuid.UUID) -> None:
     """Idempotently link a message to a topic."""
     await session.execute(
@@ -329,10 +308,10 @@ class TopicConsolidationPipeline:
         before creating it or merging it into its match. Fewer than two proposals are
         a skip. Afterwards the original is archived: consolidated, soft-deleted, its
         derived data and links cleared."""
-        user_name, assistant_name = _participant_names(chatgroup)
-        user_gender, assistant_gender = _participant_genders(chatgroup)
+        user_name, assistant_name = participant_names(chatgroup)
+        user_gender, assistant_gender = participant_genders(chatgroup)
         messages_text = "\n".join(
-            f"- {message.id} - {_speaker_name(message, user_name, assistant_name)}: {message.full_text}"
+            f"- {message.id} - {speaker_label(message, user_name, assistant_name)}: {message.full_text}"
             for message in linked_messages
         )
         template = chatgroup.prompts.get("topic_split") or ChatGroupPrompts().topic_split

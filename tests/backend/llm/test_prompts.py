@@ -117,12 +117,13 @@ def test_topic_consolidation_template_placeholders_validated():
         ChatGroupPrompts(topic_merge="one side {topic_a}")
 
 
-def test_participant_genders_reach_the_prose_templates():
-    """The templates that write attributed prose carry the participants' genders so
-    the model uses matching pronouns, and format with the fixed gender kwargs."""
+def test_prose_templates_ask_for_participant_names():
+    """The templates that write attributed prose ask for participant names instead of
+    pronouns, and still format with the fixed gender kwargs (kept for custom templates)."""
     for template in (prompts.TOPIC_CANDIDATE, prompts.FACT_CANDIDATE, prompts.TOPIC_SPLIT):
-        assert "The user's gender is {user_gender}" in template
-        assert "{assistant_gender}" in template
+        assert "Use the participant's name instead of pronouns." in template
+        assert "{user_gender}" not in template
+        assert "{assistant_gender}" not in template
     prompts.TOPIC_CANDIDATE.format(
         message="m",
         speaker="s",

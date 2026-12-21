@@ -290,15 +290,17 @@ def test_link_weight_is_logarithmic():
 async def test_search_endpoint_hybrid_ranking(client: AsyncClient):
     """Search must merge BM25 and vector candidates, then rank them with the chatgroup formula."""
     ids = await _seed_search_data()
-    # Round 1 embeds and scores the messages and creates the first topics and facts;
-    # round 2 embeds and scores those memory objects. Topic and fact stages process
-    # five messages per round, so after two rounds every message carries a topic and
-    # a fact link besides its event link.
+    # Round 1 embeds and scores five messages and creates the first topics and facts;
+    # round 2 scores the remaining messages, those memory objects, and extends the
+    # event (which clears its salience). Round 3 rescores the event. Topic and fact
+    # stages process five messages per round, so every message carries a topic and a
+    # fact link besides its event link.
+    assert (await client.post("/admin/batch/trigger")).status_code == 200
     assert (await client.post("/admin/batch/trigger")).status_code == 200
     assert (await client.post("/admin/batch/trigger")).status_code == 200
 
     token = await login(client, "test@example.com", "devpassword123")
-    # Two rounds create 10 messages, 10 topics, 10 facts and one event. The default
+    # Three rounds create 10 messages, 10 topics, 10 facts and one event. The default
     # k=20 would exclude the event because it scores below every message/topic/fact,
     # so ask for enough hits to see all memory types.
     response = await client.get(

@@ -155,12 +155,12 @@ class Provider:
 
 | Template | Inputs |
 |----------|--------|
-| `salience` | message text, role, ChatGroup description. The template's `{kind}` is substituted with the element type; the question's criteria come from the chatgroup's `salience_rubric` prompts key (2-10 ordered levels, 5-level default). |
+| `salience` | message speaker name, role, text, ChatGroup description. The template's `{kind}` is substituted with the element type; the question's criteria come from the chatgroup's `salience_rubric` prompts key (2-10 ordered levels, 5-level default). |
 | `memory_ratio` | ChatGroup description, search query (the decide state). A decision task: the template becomes the instructions of one choice question whose criteria come from the chatgroup's `memory_ratio_criteria` prompts key (labels fixed to the memory types, at least two); the answer's probabilities are the distribution. |
-| `event_boundary` | ChatGroup description, the chat's last event (summary, time range), the new message (role, text, created_at). A decision task: the template becomes the instructions of one choice question whose criteria come from the chatgroup's `event_boundary_criteria` prompts key (extend / new / mixed); the highest-probability criterion wins. |
-| `event_summary` | the event's full member list, oldest first (`{messages}`), each message attributed to its speaker using the chatgroup's participant names. Always rebuilt from the sources, never from the previous summary. |
-| `topic_candidate` | existing topic summaries, the new message attributed to its speaker, `max_topics_per_message`, the participant names (`config.user_name`/`config.assistant_name`) and genders (`config.user_gender`/`config.assistant_gender`, "unspecified" when unset). |
-| `fact_candidate` | existing fact summaries, the new message attributed to its speaker, `max_facts_per_message`, the participant names. |
+| `event_boundary` | ChatGroup description, the chat's last event (summary, time range), the new message (speaker name, role, text, created_at). A decision task: the template becomes the instructions of one choice question whose criteria come from the chatgroup's `event_boundary_criteria` prompts key (extend / new / mixed); the highest-probability criterion wins. |
+| `event_summary` | the event's full member list, oldest first (`{messages}`), each message rendered as `Name (role)` using the chatgroup's participant names (system messages as `system`). Always rebuilt from the sources, never from the previous summary. |
+| `topic_candidate` | existing topic summaries, the new message rendered as `Name (role)`, `max_topics_per_message`, and the participant names (`config.user_name`/`config.assistant_name`, generic fallbacks when unset). |
+| `fact_candidate` | existing fact summaries, the new message rendered as `Name (role)`, `max_facts_per_message`, and the participant names. |
 
 ## Decision call semantics
 
@@ -209,6 +209,11 @@ conversational text.
 
 ## Changelog
 
+- 2026-12-21: Speaker attribution is role-aware: chat prompts render each message as
+  `Name (role)` (`system` for system messages), and the `salience`/`event_boundary`
+  decision states carry the message's `speaker` next to its raw `role`. Participant
+  genders remain available to custom templates, but the default candidate and split
+  prompts ask for names instead of pronouns.
 - 2026-12-13: The chatgroup config gained `user_gender`/`assistant_gender`: the
   prose-writing prompts (topic/fact candidates, topic split) state each participant's
   gender ("unspecified" when unset) so generated text uses matching pronouns.

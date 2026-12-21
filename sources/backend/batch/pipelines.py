@@ -10,6 +10,7 @@ import json
 import uuid
 from collections.abc import Awaitable, Callable
 
+from backend.batch.participants import participant_genders, participant_names, speaker_label, speaker_name
 from backend.batch.queries import BatchQueries
 from backend.batch.status import batch_status
 from backend.batch.topic_consolidation import requeue_if_overgrown
@@ -23,7 +24,7 @@ from backend.llm import Provider
 from backend.llm.json_content import parse_model_json
 from backend.llm.prompts import FACT_CANDIDATE, TOPIC_CANDIDATE
 from backend.llm.provider import ChatError, ChoiceQuestion
-from backend.message.constants import MessageRole, ProcessingStatus
+from backend.message.constants import ProcessingStatus
 from backend.message.models import MessageDO
 from backend.topic.models import TopicDO, TopicMessageLinkDO
 from backend.utils.embeddings import embed_object, embed_text
@@ -99,27 +100,6 @@ async def _process_waiting_messages(
     if handled:
         logger.info(f"Stage {state_key} processed {handled} message(s)")
     return handled
-
-
-def _participant_names(chatgroup: ChatGroupDO) -> tuple[str, str]:
-    """Resolve the display names of the two participants from the chatgroup config;
-    unset names fall back to the generic ones."""
-    user_name = chatgroup.config.get("user_name") or "the user"
-    assistant_name = chatgroup.config.get("assistant_name") or "the assistant"
-    return user_name, assistant_name
-
-
-def _participant_genders(chatgroup) -> tuple[str, str]:
-    """Resolve the genders of the two participants from the chatgroup config; unset
-    genders fall back to 'unspecified'."""
-    user_gender = chatgroup.config.get("user_gender") or "unspecified"
-    assistant_gender = chatgroup.config.get("assistant_gender") or "unspecified"
-    return user_gender, assistant_gender
-
-
-def _speaker_name(message: MessageDO, user_name: str, assistant_name: str) -> str:
-    """Name of the participant who wrote the message (system messages speak as the AI)."""
-    return assistant_name if message.role == MessageRole.ASSISTANT else user_name
 
 
 async def _chat_json_plain(provider: Provider, messages: list[dict[str, str]], task: str) -> dict | list:
@@ -317,6 +297,7 @@ class EventPipeline:
             instructions=chatgroup.prompts.get("event_boundary") or ChatGroupPrompts().event_boundary,
             criteria=chatgroup.prompts.get("event_boundary_criteria") or ChatGroupPrompts().event_boundary_criteria,
         )
+        user_name, assistant_name = participant_names(chatgroup)
         state = {
             "chatgroup": chatgroup.description,
             "last_event": {
@@ -325,6 +306,7 @@ class EventPipeline:
                 "end_at": last_event.end_at.isoformat(),
             },
             "message": {
+                "speaker": speaker_name(message, user_name, assistant_name),
                 "role": message.role,
                 "text": message.full_text,
                 "created_at": message.created_at.isoformat(),
@@ -392,7 +374,7 @@ class EventPipeline:
         speaker by the chatgroup's participant names). A response without a summary
         is a failure, so the message is retried."""
         template = chatgroup.prompts.get("event_summary") or ChatGroupPrompts().event_summary
-        user_name, assistant_name = _participant_names(chatgroup)
+        user_name, assistant_name = participant_names(chatgroup)
         response = await provider.chat_json(
             [
                 {
@@ -412,11 +394,11 @@ class EventPipeline:
     @staticmethod
     def _format_messages(messages: list[MessageDO], user_name: str, assistant_name: str) -> str:
         """Render messages as a bullet list, oldest first, each attributed to the
-        participant who wrote it, so the summary follows the conversation's order
-        and names its speakers."""
+        participant who wrote it, with its role, so the summary follows the
+        conversation's order and names its speakers."""
         lines = []
         for message in messages:
-            speaker = _speaker_name(message, user_name, assistant_name)
+            speaker = speaker_label(message, user_name, assistant_name)
             lines.append(f"- {speaker}: {message.full_text}")
         return "\n".join(lines)
 
@@ -451,9 +433,9 @@ class TopicPipeline:
 
             existing_topics = await cls._find_similar_topics(session, chatgroup.id, message.embedding, k=5)
             topics_text = "\n".join(f"- {topic.id}: {topic.full_text}" for topic in existing_topics) or "None"
-            user_name, assistant_name = _participant_names(chatgroup)
-            user_gender, assistant_gender = _participant_genders(chatgroup)
-            speaker = _speaker_name(message, user_name, assistant_name)
+            user_name, assistant_name = participant_names(chatgroup)
+            user_gender, assistant_gender = participant_genders(chatgroup)
+            speaker = speaker_label(message, user_name, assistant_name)
 
             response = await _chat_json_plain(
                 provider,
@@ -591,9 +573,9 @@ class FactPipeline:
 
             existing_facts = await cls._find_similar_facts(session, chatgroup.id, message.embedding, k=10)
             facts_text = "\n".join(f"- {fact.id}: {fact.full_text}" for fact in existing_facts) or "None"
-            user_name, assistant_name = _participant_names(chatgroup)
-            user_gender, assistant_gender = _participant_genders(chatgroup)
-            speaker = _speaker_name(message, user_name, assistant_name)
+            user_name, assistant_name = participant_names(chatgroup)
+            user_gender, assistant_gender = participant_genders(chatgroup)
+            speaker = speaker_label(message, user_name, assistant_name)
 
             response = await _chat_json_plain(
                 provider,

@@ -8,9 +8,10 @@ answer's probability-weighted rubric index is normalized by the number of levels
 minus one, so any rubric length maps to the same 0..1 salience.
 
 Every element is scored in its own decide() call, element per element like the other
-batch stages: the state carries the chatgroup description plus the single message or
-memory object, and one question named "salience". The question's instructions are
-the chatgroup's ``salience`` prompt template with ``{kind}`` substituted.
+batch stages: the state carries the chatgroup description plus the single message
+(speaker, role, text) or memory object, and one question named "salience". The
+question's instructions are the chatgroup's ``salience`` prompt template with
+``{kind}`` substituted.
 
 ChatGroups with ``use_salience`` false opt out: their rows keep
 ``salience_score = NULL`` (nothing is fabricated) and the search formula passes the
@@ -22,6 +23,7 @@ for memory objects the stage skips them in Python.
 import uuid
 from typing import Protocol, TypeVar
 
+from backend.batch.participants import participant_names, speaker_name
 from backend.batch.queries import BatchQueries
 from backend.chat.models import ChatDO
 from backend.chatgroup.models import ChatGroupDO
@@ -170,11 +172,16 @@ class SaliencePipeline:
             total = 0
             for message in messages:
                 chatgroup = chatgroups[chat_to_group[message.chat_id]]
+                user_name, assistant_name = participant_names(chatgroup)
                 message.salience_score = await _score_element(
                     provider,
                     chatgroup,
                     "message",
-                    {"role": message.role, "text": message.full_text},
+                    {
+                        "speaker": speaker_name(message, user_name, assistant_name),
+                        "role": message.role,
+                        "text": message.full_text,
+                    },
                 )
                 total += 1
 
