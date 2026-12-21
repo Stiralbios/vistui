@@ -541,6 +541,7 @@ Response:
       "type": "message",
       "id": "uuid",
       "text": "I went hiking in the mountains last weekend.",
+      "timestamp": "2025-12-19T18:55:20.457Z",
       "score": 0.63,
       "vector_score": 1.0,
       "bm25_score": 0.87,
@@ -557,6 +558,9 @@ Response:
 ```
 
 - `hits` is sorted by descending `score`, capped by `k`.
+- `timestamp` is when the memory entered the story: the message's creation time for a
+  `message` hit, `start_at` for an `event`, `topic` or `fact` (the moment of its first
+  message). A client that composes a prompt dates its lines with it.
 - `tokens` is the BPE token estimate of the hit's text (tiktoken `cl100k_base`;
   whitespace words when the tokenizer cannot load); only the text content counts
   toward the budget.

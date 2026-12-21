@@ -1,5 +1,6 @@
 """Pydantic schemas for the search API."""
 
+import datetime as dt
 import uuid
 from typing import Literal
 
@@ -10,6 +11,10 @@ class SearchHit(BaseModel):
     type: str = Field(description="Memory type: message, event, topic or fact.")
     id: uuid.UUID
     text: str
+    timestamp: dt.datetime = Field(
+        description="When the memory entered the story: `start_at` for a topic, fact or event, "
+        "the creation time of the message for an exact message."
+    )
     score: float = Field(description="Final score after applying the chatgroup's ranking formula.")
     vector_score: float = Field(
         description="Cosine similarity between the query and the item embedding, clamped to 0..1 (0 when absent)."

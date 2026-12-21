@@ -1,5 +1,6 @@
 """Unit tests for token-budget packing and memory-ratio normalization (no DB)."""
 
+import datetime as dt
 import uuid
 
 import backend.search.budget as budget
@@ -13,6 +14,7 @@ def _hit(type_label: str, text: str, score: float, tokens: int | None = None) ->
         type=type_label,
         id=uuid.uuid4(),
         text=text,
+        timestamp=dt.datetime(2025, 1, 1, tzinfo=dt.UTC),
         score=score,
         vector_score=0.0,
         bm25_score=0.0,

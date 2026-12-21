@@ -1,6 +1,7 @@
 """Tests for the hybrid search API, ranking formula evaluation and token-budget packing."""
 
 import contextlib
+import datetime as dt
 import uuid
 from types import SimpleNamespace
 from typing import Any
@@ -18,12 +19,15 @@ from backend.chatgroup.schemas import (
     ChatGroupPrompts,
 )
 from backend.database import get_async_sessionmaker
+from backend.event.models import EventDO
+from backend.fact.models import FactDO
 from backend.llm import Provider
 from backend.llm.provider import DecisionAnswer, DecisionError
 from backend.message.constants import ProcessingStatus
 from backend.message.models import MessageDO
 from backend.search.formulas import DEFAULT_RANKING_FORMULA, DEFAULT_RANKING_FORMULA_NAME
 from backend.search.scoring import LINK_WEIGHT_REFERENCE, evaluate_ranking_formula, link_weight, normalize_bm25
+from backend.topic.models import TopicDO
 from backend.user.models import UserDO
 from backend.utils.embeddings import embed_texts
 from httpx import AsyncClient
@@ -341,6 +345,38 @@ async def test_search_endpoint_hybrid_ranking(client: AsyncClient):
     assert event_hit["bm25_score"] == 0.0
     assert event_hit["score"] == pytest.approx(0.5 * link_weight(10))
     assert event_hit["score"] < linked_messages[0]["score"]
+
+
+@pytest.mark.usefixtures("fake_langchain_client")
+async def test_search_returns_when_each_memory_was_written(client: AsyncClient):
+    """Every hit carries the moment it entered the story: a topic, fact or event takes
+    `start_at`, an exact message its creation time. A prompt dates its lines with it."""
+    ids = await _seed_search_data()
+    assert (await client.post("/admin/batch/trigger")).status_code == 200
+    assert (await client.post("/admin/batch/trigger")).status_code == 200
+
+    token = await login(client, "test@example.com", "devpassword123")
+    response = await client.get(
+        f"/api/v1/chatgroups/{ids['chatgroup_id']}/search",
+        params={"q": "hiking", "k": 50},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 200
+    hits = response.json()["hits"]
+    assert {hit["type"] for hit in hits} == {"message", "event", "topic", "fact"}
+
+    async with get_async_sessionmaker()() as session:
+        written: dict[uuid.UUID, dt.datetime] = {}
+        for model in (MessageDO, TopicDO, EventDO, FactDO):
+            column = model.created_at if model is MessageDO else model.start_at
+            for object_id, moment in (await session.execute(select(model.id, column))).all():
+                written[object_id] = moment
+
+    assert len(written) == len(hits)
+    for hit in hits:
+        assert hit["timestamp"], f"{hit['type']} hit without a timestamp"
+        moment = dt.datetime.fromisoformat(hit["timestamp"])
+        assert abs((moment - written[uuid.UUID(hit["id"])]).total_seconds()) < 1
 
 
 @pytest.mark.usefixtures("fake_langchain_client")

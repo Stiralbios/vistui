@@ -8,6 +8,7 @@ that comes from the decision model (chatgroups opting in via `use_llm_memory_rat
 or from the chatgroup config (see `backend.search.budget`).
 """
 
+import datetime as dt
 import uuid
 from typing import Any
 
@@ -333,6 +334,12 @@ async def _count_links(session: AsyncSession, link_column: Any, object_ids: list
     return counts
 
 
+def _written_at(obj: Any) -> dt.datetime:
+    """When the object entered the story: topics, facts and events start at the moment
+    their first message was written, a message at its own creation."""
+    return getattr(obj, "start_at", None) or obj.created_at
+
+
 def _build_hits(
     chatgroup: ChatGroupInternal,
     type_label: str,
@@ -356,6 +363,7 @@ def _build_hits(
                 type=type_label,
                 id=object_id,
                 text=obj.full_text,
+                timestamp=_written_at(obj),
                 score=0.0,
                 vector_score=vector_scores.get(object_id, 0.0),
                 bm25_score=bm25_scores.get(object_id, 0.0),
