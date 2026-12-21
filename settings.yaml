@@ -11,9 +11,8 @@ providers:
   local-ollama:
     base_url: "http://192.168.9.137:11434/v1"
     api_key_env: "OLLAMA_API_KEY"
-    # Only decision (System One) calls use this provider now, and they are slow:
-    # d3:4b takes ~5-10s per scored element (one decide call per message/object),
-    # and 300s also covers the cold model load on the first call of a burst.
+    # Direct path to the ollama box, kept as a fallback for decision calls (d3:4b
+    # takes ~5-10s per scored element and a cold start on the first call of a burst).
     timeout_seconds: 120
   # cloud-ollama:
   #   base_url: "https://ollama.com/v1"
@@ -22,6 +21,8 @@ providers:
   # gomodel is an OpenAI-compatible proxy in front of several ollama upstreams:
   #   - "ollama_yople/*": our own ollama box (same host as local-ollama, reached via the proxy)
   #   - "strata_toaster/*": the toaster PC on another network, not reachable directly
+  #   - "ollama_yople_decisions/*" and "ollama_cloud_decisions/*": System One models,
+  #     reached through the proxy's /v1/systemone endpoint
   # Requires GOMODEL_TOKEN in the environment.
   gomodel:
     base_url: "https://gomodel.eagal.org/v1"
@@ -39,28 +40,27 @@ defaults_models:
     temperature: 0.0
     max_tokens: 4096
   # Decision models answer typed questions on ollama's System One endpoint
-  # (/v1/systemone); they reject chat completions. gomodel does not forward that
-  # endpoint to ollama upstreams, so the decision model goes direct.
+  # (/v1/systemone); they reject chat completions. clef-2 answers in well under a
+  # second, against ~5-10s per element for d3:4b on local-ollama.
   decision:
-    provider: "local-ollama"
-    model: "d3:4b"
+    provider: "gomodel"
+    model: "ollama_cloud_decisions/clef-2:35b-a3b"
 
 # Per-task overrides: the explicit tuning surface for individual pipeline tasks, for
 # chat tasks and decision tasks alike (decide(task=...) resolves here too). The chat
 # entries currently duplicate defaults.llm; 4.5 will split them (decision vs generation).
 overrides_models:
-  # Decision tasks (System One /v1/systemone), not chat tasks: they must point at a
-  # directly reachable ollama provider — gomodel cannot forward /v1/systemone.
+  # Decision tasks (System One /v1/systemone), not chat tasks.
   salience:
-    provider: "local-ollama"
-    model: "d3:4b"
+    provider: "gomodel"
+    model: "ollama_cloud_decisions/clef-2:35b-a3b"
   memory_ratio:
-    provider: "local-ollama"
-    model: "d3:4b"
+    provider: "gomodel"
+    model: "ollama_cloud_decisions/clef-2:35b-a3b"
   # Decision task: the extend/new/mixed boundary question of the event pipeline.
   event_boundary:
-    provider: "local-ollama"
-    model: "d3:4b"
+    provider: "gomodel"
+    model: "ollama_cloud_decisions/clef-2:35b-a3b"
   # Generation task: summarize an event's full message list.
   event_summary:
     provider: "gomodel"
