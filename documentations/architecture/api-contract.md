@@ -512,7 +512,7 @@ Returns messages from the newest to the oldest. Supports cursor pagination, plus
 #### Search a ChatGroup
 
 ```
-GET /api/v1/chatgroups/{chatgroup_id}/search?q=&k=&token_budget=
+GET /api/v1/chatgroups/{chatgroup_id}/search?q=&k=&token_budget=&exclude_last_messages=
 ```
 
 Hybrid (BM25 + vector) search across the messages, events, topics and facts of one
@@ -525,6 +525,12 @@ Parameters:
 | `q` | must contain a non-whitespace character; no length limit | — |
 | `k` | 1-100 | 20 |
 | `token_budget` | >= 1 | the ChatGroup config's `token_budget` (2000) |
+| `exclude_last_messages` | >= 0 | 0 (no exclusion) |
+
+`exclude_last_messages` drops the newest messages of the ChatGroup's Chats from the
+`message` candidates only — events, topics and facts are always searched. A caller sets it to the
+number of messages it already sends in the conversation context, so the same exchanges are not
+returned twice.
 
 The hits are ranked per ChatGroup `ranking_formula`, then packed into the token budget
 split per memory type by the memory ratio — the decision model for ChatGroups with
@@ -692,6 +698,9 @@ cope with them. They are candidates for a later revision of the API.
 
 ## Changelog
 
+- 2026-12-21: Search accepts `exclude_last_messages`: the N newest messages of the ChatGroup are
+  left out of the `message` candidates, sparing the exchanges already sent as context. Events,
+  topics and facts are unaffected.
 - 2026-12-21: Any message can be deleted or edited. Deletion splices the `prev_message_id` chain;
   deletion and text edits mark the Events, Topics and Facts linked to the message stale. The batch
   regeneration stage rebuilds them from the messages that remain (or removes those left without a

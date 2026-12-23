@@ -183,12 +183,15 @@ async def _seed_search_data(
             "I repainted the balcony fence in dark green.",
         ]
         added_messages: list[MessageDO] = []
-        for body in texts:
+        written_at = dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=len(texts))
+        for offset, body in enumerate(texts):
             message = MessageDO(
                 id=uuid.uuid4(),
                 chat_id=chat.id,
                 full_text=body,
                 role="user",
+                # One minute apart: the newest messages are the last ones seeded.
+                created_at=written_at + dt.timedelta(minutes=offset),
                 processing_state={
                     "event": ProcessingStatus.WAITING,
                     "topic": ProcessingStatus.WAITING,
@@ -739,3 +742,44 @@ async def test_search_excludes_retired_topics(client: AsyncClient):
     hit_ids = {hit["id"] for hit in response.json()["hits"]}
     assert retired_id not in hit_ids
     assert {hit["id"] for hit in topic_hits[1:]} <= hit_ids  # live topics still match
+
+
+async def test_search_excludes_the_last_messages_from_message_hits(client: AsyncClient):
+    """`exclude_last_messages` drops the newest messages from the message hits only:
+    those are the ones the caller already sends in its conversation context."""
+    data = await _seed_search_data()
+    token = await login(client, "test@example.com", "devpassword123")
+    url = f"/api/v1/chatgroups/{data['chatgroup_id']}/search"
+    headers = {"Authorization": f"Bearer {token}"}
+
+    all_hits = await client.get(url, params={"q": "hiking"}, headers=headers)
+    assert all_hits.status_code == 200
+    texts = [hit["text"] for hit in all_hits.json()["hits"] if hit["type"] == "message"]
+    assert "I went hiking in the mountains last weekend." in texts
+    assert "My favorite hiking boots are finally broken in." in texts
+
+    # The 8 newest messages start at "My favorite hiking boots...", so that hit and every
+    # newer one are left out while the two older hiking messages remain.
+    trimmed = await client.get(url, params={"q": "hiking", "exclude_last_messages": 8}, headers=headers)
+    assert trimmed.status_code == 200
+    texts = [hit["text"] for hit in trimmed.json()["hits"] if hit["type"] == "message"]
+    assert "My favorite hiking boots are finally broken in." not in texts
+    assert "We cooked pasta on a portable stove at the campsite." not in texts
+    assert "I went hiking in the mountains last weekend." in texts
+    assert "The hiking trail was steep but the views were amazing." in texts
+
+
+async def test_search_excludes_every_message_and_rejects_negative_counts(client: AsyncClient):
+    """A count covering the whole history yields no message hit; a negative count is
+    rejected by validation."""
+    data = await _seed_search_data()
+    token = await login(client, "test@example.com", "devpassword123")
+    url = f"/api/v1/chatgroups/{data['chatgroup_id']}/search"
+    headers = {"Authorization": f"Bearer {token}"}
+
+    response = await client.get(url, params={"q": "hiking", "exclude_last_messages": 10}, headers=headers)
+    assert response.status_code == 200
+    assert [hit for hit in response.json()["hits"] if hit["type"] == "message"] == []
+
+    invalid = await client.get(url, params={"q": "hiking", "exclude_last_messages": -1}, headers=headers)
+    assert invalid.status_code == 422

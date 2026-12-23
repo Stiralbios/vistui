@@ -62,9 +62,17 @@ def _quote_bm25_tokens(q: str) -> str:
     return " ".join(quote(token) for token in q.split())
 
 
-async def search_chatgroup(chatgroup: ChatGroupInternal, q: str, k: int, token_budget: int) -> SearchResponse:
+async def search_chatgroup(
+    chatgroup: ChatGroupInternal,
+    q: str,
+    k: int,
+    token_budget: int,
+    exclude_last_messages: int = 0,
+) -> SearchResponse:
     """Hybrid-search one chatgroup, pack the hits into `token_budget` split by the
-    memory ratio, and return the k best packed hits."""
+    memory ratio, and return the k best packed hits. `exclude_last_messages` leaves the
+    newest messages out of the message candidates: the caller already sends them in the
+    conversation context."""
     memory_ratio, ratio_source = await _memory_ratio(chatgroup, q)
     if not q.strip():
         empty_used = dict.fromkeys(MEMORY_TYPES, 0)
@@ -82,7 +90,7 @@ async def search_chatgroup(chatgroup: ChatGroupInternal, q: str, k: int, token_b
     bm25_q = _quote_bm25_tokens(q)
     async with get_async_sessionmaker()() as session:
         chat_ids = list((await session.scalars(select(ChatDO.id).where(ChatDO.chatgroup_id == chatgroup.id))).all())
-        candidates = await _search_messages(session, chatgroup, bm25_q, query_vec, chat_ids)
+        candidates = await _search_messages(session, chatgroup, bm25_q, query_vec, chat_ids, exclude_last_messages)
         candidates += await _search_events(session, chatgroup, bm25_q, query_vec, chat_ids)
         candidates += await _search_topics(session, chatgroup, bm25_q, query_vec)
         candidates += await _search_facts(session, chatgroup, bm25_q, query_vec)
@@ -152,14 +160,34 @@ def _rank_hit(chatgroup: ChatGroupInternal, candidate: SearchHit, bm25_max: floa
     return candidate.model_copy(update={"score": score, "vector_score": vector_score, "bm25_score": bm25_score})
 
 
+def _recent_messages(chat_ids: list[uuid.UUID], count: int) -> Any:
+    """The `count` newest messages of the chats, the ones the caller already has in
+    its conversation context."""
+    return (
+        select(MessageDO.id)
+        .where(MessageDO.chat_id.in_(chat_ids))
+        .order_by(MessageDO.created_at.desc(), MessageDO.id.desc())
+        .limit(count)
+    )
+
+
 async def _search_messages(
-    session: AsyncSession, chatgroup: ChatGroupInternal, bm25_q: str, query_vec: list[float], chat_ids: list[uuid.UUID]
+    session: AsyncSession,
+    chatgroup: ChatGroupInternal,
+    bm25_q: str,
+    query_vec: list[float],
+    chat_ids: list[uuid.UUID],
+    exclude_last_messages: int = 0,
 ) -> list[SearchHit]:
-    """Search chat messages belonging to the chatgroup's chats."""
+    """Search chat messages belonging to the chatgroup's chats, leaving out the newest
+    `exclude_last_messages` messages."""
+    filters: list[Any] = [MessageDO.chat_id.in_(chat_ids)]
+    if exclude_last_messages > 0:
+        filters.append(MessageDO.id.not_in(_recent_messages(chat_ids, exclude_last_messages)))
     bm25_rows = (
         await session.execute(
             select(MessageDO.id, func.pdb.score(MessageDO.full_text))
-            .where(parse(MessageDO.full_text, bm25_q), MessageDO.chat_id.in_(chat_ids))
+            .where(parse(MessageDO.full_text, bm25_q), *filters)
             .order_by(func.pdb.score(MessageDO.full_text).desc())
             .limit(_CANDIDATE_LIMIT)
         )
@@ -169,7 +197,7 @@ async def _search_messages(
     vector_rows = (
         await session.execute(
             select(MessageDO.id, cosine_distance(MessageDO.embedding, query_vec).cast(Float))
-            .where(MessageDO.embedding.is_not(None), MessageDO.chat_id.in_(chat_ids))
+            .where(MessageDO.embedding.is_not(None), *filters)
             .order_by(cosine_distance(MessageDO.embedding, query_vec))
             .limit(_CANDIDATE_LIMIT)
         )
