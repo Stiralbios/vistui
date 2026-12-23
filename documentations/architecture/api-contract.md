@@ -523,7 +523,7 @@ Parameters:
 | Parameter | Constraint | Default |
 |-----------|-----------|---------|
 | `q` | must contain a non-whitespace character; no length limit | — |
-| `k` | 1-100 | 20 |
+| `k` | 1-100 hits per memory type | 20 |
 | `token_budget` | >= 1 | the ChatGroup config's `token_budget` (2000) |
 | `exclude_last_messages` | >= 0 | 0 (no exclusion) |
 
@@ -567,11 +567,10 @@ Response:
 }
 ```
 
-- `hits` is sorted by descending `score`, capped by `k`. The `k` slots are apportioned
-  by the memory ratio, not by score alone: each memory type with a positive share keeps at
-  least its best hit, and the remaining slots go to the types furthest below their
-  proportional share. When `k` is smaller than the number of such types, only the types
-  with the best hit fit.
+- `hits` is sorted by descending `score`. `k` caps the hits of each memory type, not the
+  total: a response carries up to `k` events, `k` topics, `k` facts and `k` messages, and a
+  type with more high-scoring hits can no longer crowd the others out. The token shares
+  still bound each type below `k` when the budget runs out.
 - `timestamp` is when the memory entered the story: the message's creation time for a
   `message` hit, `start_at` for an `event`, `topic` or `fact` (the moment of its first
   message). A client that composes a prompt dates its lines with it.
@@ -702,9 +701,9 @@ cope with them. They are candidates for a later revision of the API.
 
 ## Changelog
 
-- 2026-12-21: The search `k` cap apportions its slots by the memory ratio, so the requested
-  mix holds even when the token budget is not exhausted (each type with a positive share keeps
-  at least its best hit).
+- 2026-12-21: Search `k` is a per-type cap (up to `k` hits each of messages, events, topics and
+  facts) instead of a cap on the total. A type's high-scoring hits no longer push the other
+  types out of the response; the token shares remain the size bound within each type.
 - 2026-12-21: Search accepts `exclude_last_messages`: the N newest messages of the ChatGroup are
   left out of the `message` candidates, sparing the exchanges already sent as context. Events,
   topics and facts are unaffected.

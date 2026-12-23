@@ -70,9 +70,9 @@ async def search_chatgroup(
     exclude_last_messages: int = 0,
 ) -> SearchResponse:
     """Hybrid-search one chatgroup, pack the hits into `token_budget` split by the
-    memory ratio, and return the k best packed hits. `exclude_last_messages` leaves the
-    newest messages out of the message candidates: the caller already sends them in the
-    conversation context."""
+    memory ratio, and return up to k hits per memory type. `exclude_last_messages` leaves
+    the newest messages out of the message candidates: the caller already sends them in
+    the conversation context."""
     memory_ratio, ratio_source = await _memory_ratio(chatgroup, q)
     if not q.strip():
         empty_used = dict.fromkeys(MEMORY_TYPES, 0)

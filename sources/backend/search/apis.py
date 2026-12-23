@@ -26,6 +26,7 @@ async def search(
 
     The hits are packed into `token_budget` tokens (the chatgroup config default when
     the parameter is absent), split per memory type by the chatgroup's memory ratio.
+    `k` caps the hits of each memory type, so a single type cannot crowd out the others.
     `exclude_last_messages` drops the newest messages from the message hits only: the
     caller already holds them in the conversation context.
     """

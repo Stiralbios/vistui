@@ -303,9 +303,8 @@ async def test_search_endpoint_hybrid_ranking(client: AsyncClient):
     assert (await client.post("/admin/batch/trigger")).status_code == 200
 
     token = await login(client, "test@example.com", "devpassword123")
-    # Three rounds create 10 messages, 10 topics, 10 facts and one event. The default
-    # k=20 would exclude the event because it scores below every message/topic/fact,
-    # so ask for enough hits to see all memory types.
+    # Three rounds create 10 messages, 10 topics, 10 facts and one event; k caps each
+    # type, so every memory type fits.
     response = await client.get(
         f"/api/v1/chatgroups/{ids['chatgroup_id']}/search",
         params={"q": "hiking", "k": 50},
@@ -397,7 +396,9 @@ async def test_search_endpoint_respects_k(client: AsyncClient):
         headers={"Authorization": f"Bearer {token}"},
     )
     assert response.status_code == 200
-    assert len(response.json()["hits"]) == 2
+    hits = response.json()["hits"]
+    assert {hit["type"] for hit in hits} == {"message", "event", "topic", "fact"}
+    assert all(sum(hit["type"] == label for hit in hits) <= 2 for label in {"message", "event", "topic", "fact"})
 
 
 async def test_search_endpoint_requires_auth(client: AsyncClient):
@@ -452,9 +453,7 @@ async def test_search_endpoint_survives_query_syntax(client: AsyncClient):
         headers={"Authorization": f"Bearer {token}"},
     )
     assert response.status_code == 200
-    # The message share of k (0.4 * 20) caps how many messages fit, but the lexical
-    # match still surfaces.
-    assert any("hiking" in hit["text"] for hit in response.json()["hits"] if hit["type"] == "message")
+    assert len([hit for hit in response.json()["hits"] if hit["type"] == "message"]) == 10
 
     # Blank queries never reach the parser.
     for q in ["", "   "]:
@@ -605,14 +604,14 @@ async def test_search_packs_token_budget(client: AsyncClient):
     assert (await client.post("/admin/batch/trigger")).status_code == 200
 
     token = await login(client, "test@example.com", "devpassword123")
-    # A generous budget keeps every packed hit up to the default k: ten messages, one
-    # event, and one topic and one fact per message (the consolidation stages cover
-    # five messages per round, so two rounds link all ten).
+    # A generous budget keeps every packed hit: ten messages, one event, and one topic
+    # and one fact per message (the consolidation stages cover five messages per round,
+    # so two rounds link all ten). No type reaches the default k of 20.
     full = await _search(client, token, ids["chatgroup_id"], q="hiking")
     assert full["token_budget"] == 2000  # the chatgroup config default
     assert full["ratio_source"] == "config"
     assert full["memory_ratio"] == CONFIG_RATIO
-    assert len(full["hits"]) == 20  # 31 candidates, capped by the default k=20
+    assert len(full["hits"]) == 31  # every candidate: k caps each type, not the total
 
     # Budget 8 with the config ratio gives tiny shares (message 3.2, event 0.8,
     # topic 2.4, fact 1.6 tokens): the event and fact exceed their shares and the best

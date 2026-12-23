@@ -5,7 +5,7 @@ split across the four memory types by a ratio (a per-search decision-model call 
 chatgroup's stored config). Packing walks the types in a fixed order (fact, topic,
 event, message — densest first), takes each type's candidates in descending score
 order while they fit the type's share, and the packed result is re-sorted globally by
-score and capped by k.
+score, capped at k hits per type.
 
 One deviation from a strict budget: the single best hit of a type whose share is
 positive is always included, even when it alone exceeds the share — a tiny budget
@@ -87,11 +87,10 @@ def pack_token_budget(
     """Pack ranked hits into the per-type token shares of `token_budget`.
 
     `memory_ratio` maps memory types to fractions of the budget (a type absent from
-    the map gets no share). The returned list is globally sorted by score and capped
-    by k; `tokens_used` reports the token count of the returned hits per type. The
-    single best hit of a type with a positive share is always included, even when it
-    alone exceeds the share, and the k slots are apportioned by the ratio so the mix
-    survives the cap.
+    the map gets no share). Each type contributes at most k hits, bounded by its token
+    share; the returned list is globally sorted by score and `tokens_used` reports the
+    token count of the returned hits per type. The single best hit of a type with a
+    positive share is always included, even when it alone exceeds the share.
     """
     if token_budget < 1:
         raise ValueError(f"token_budget must be positive, got {token_budget}")
@@ -102,60 +101,16 @@ def pack_token_budget(
         if share <= 0:
             continue
         remaining = share
+        taken = 0
         for index, hit in enumerate(sorted((h for h in hits if h.type == label), key=lambda h: h.score, reverse=True)):
+            if taken >= k:
+                break
             if index > 0 and hit.tokens > remaining:
                 break
             packed.append(hit)
             remaining -= hit.tokens
+            taken += 1
 
-    selected = _select_hits(packed, memory_ratio, k)
-    tokens_used = {label: sum(hit.tokens for hit in selected if hit.type == label) for label in MEMORY_TYPES}
-    return selected, tokens_used
-
-
-def _select_hits(packed: list[SearchHit], memory_ratio: dict[str, float], k: int) -> list[SearchHit]:
-    """Pick the hits to return: at most k, spread over the types by `memory_ratio`.
-
-    Every type keeps its best hit (packing never emits a type with a zero share) and
-    the remaining slots go to the types furthest below their proportional share, not
-    to the highest-scoring ones. A ratio is the caller's desired mix: letting raw
-    scores fill the cap would hand every extra slot to whichever type ranks highest
-    and make the ratio pointless as soon as k binds before the token budget.
-    """
-    by_type: dict[str, list[SearchHit]] = {}
-    for hit in sorted(packed, key=lambda hit: hit.score, reverse=True):
-        by_type.setdefault(hit.type, []).append(hit)
-    if not by_type:
-        return []
-    slots = _allocate_slots(by_type, memory_ratio, k)
-    selected = [hit for label in MEMORY_TYPES for hit in by_type.get(label, [])[: slots.get(label, 0)]]
-    return sorted(selected, key=lambda hit: hit.score, reverse=True)
-
-
-def _allocate_slots(by_type: dict[str, list[SearchHit]], memory_ratio: dict[str, float], k: int) -> dict[str, int]:
-    """Apportion the k slots by ratio, at least one per type with hits and no more than
-    each type packed.
-
-    Slots start at the rounded share, capped by the type's candidate count; the
-    difference to k is levelled on the types furthest from their proportional share,
-    so capacity limits in one type move the slots to the others instead of vanishing.
-    With fewer slots than types, only the types with the best hit fit.
-    """
-    types = [label for label in MEMORY_TYPES if by_type.get(label)]
-    if k <= len(types):
-        return {label: 1 for label in sorted(types, key=lambda label: by_type[label][0].score, reverse=True)[:k]}
-
-    slots = {label: min(len(by_type[label]), max(1, round(memory_ratio.get(label, 0.0) * k))) for label in types}
-    while sum(slots.values()) > k:
-        candidates = [label for label in types if slots[label] > 1]
-        if not candidates:
-            break
-        label = max(candidates, key=lambda label: slots[label] - memory_ratio.get(label, 0.0) * k)
-        slots[label] -= 1
-    while sum(slots.values()) < k:
-        candidates = [label for label in types if slots[label] < len(by_type[label])]
-        if not candidates:
-            break
-        label = max(candidates, key=lambda label: memory_ratio.get(label, 0.0) * k - slots[label])
-        slots[label] += 1
-    return slots
+    packed.sort(key=lambda hit: hit.score, reverse=True)
+    tokens_used = {label: sum(hit.tokens for hit in packed if hit.type == label) for label in MEMORY_TYPES}
+    return packed, tokens_used

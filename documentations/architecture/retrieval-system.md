@@ -184,12 +184,11 @@ Packing algorithm:
    3. The single best hit of a type with a positive share is always included, even
       when it alone exceeds the share — a tiny budget must not silence a whole memory
       type. This is the only way a type overshoots its share.
-2. Re-sort the selected hits globally by score and cap the list at `k` (default 20),
-   apportioning the `k` slots by the same ratio: every type keeps at least its best hit,
-   and the remaining slots go to the types furthest below their proportional share. A
-   score-only cut would hand every extra slot to whichever type ranks highest and make
-   the ratio meaningless as soon as `k` binds before the token budget. When `k` is smaller
-   than the number of types, only the types with the best hit fit.
+2. Keep at most `k` hits per type (default 20 each) and re-sort the selection globally by
+   score. `k` bounds each type separately, so the number of types never squeezes a type
+   out and a flood of high-scoring messages cannot crowd out the facts or topics the ratio
+   budgets for; within a type, the token share is the tighter bound whenever the budget
+   runs out.
 3. Sum the used tokens per type over the returned hits.
 
 ### Token estimation
@@ -226,10 +225,9 @@ hits — each carrying its token estimate — plus the bookkeeping: the effectiv
 
 ## Changelog
 
-- 2026-12-21: The `k` cap apportions its slots by the memory ratio instead of cutting purely
-  by score: each type keeps at least its best hit, and the extra slots go to the types furthest
-  below their proportional share. The ratio now shapes the returned mix even when `k` binds
-  before the token budget.
+- 2026-12-21: `k` caps the hits of each memory type instead of the total: a response carries
+  up to `k` messages, events, topics and facts, so one type's high scores cannot crowd the
+  others out. Within a type the token share still bounds the count.
 - 2026-12-21: Corrected the score-normalization section to match the code: `vector_score` is
   `1 - cosine_distance` clamped to `0..1` (not scaled by the candidate maximum), `bm25_score`
   is scaled against the query's best BM25 hit across all memory types, and `linked_count` is
@@ -239,7 +237,7 @@ hits — each carrying its token estimate — plus the bookkeeping: the effectiv
   distribution) for chatgroups opting in via `use_llm_memory_ratio`, the `token_budget`
   query parameter overrides the config default, packing stops at a type's first
   misfit and always keeps the best hit of a non-zero-share type, the final list is
-  globally sorted and capped by `k`, and token counts are BPE estimates (whitespace
+  globally sorted and capped at `k` per type, and token counts are BPE estimates (whitespace
   words when the tokenizer cannot load). The question's criteria are configurable per
   chatgroup via the `memory_ratio_criteria` prompts key. BM25 runs over `full_text`
   (ParadeDB `parse()`), not `search_vector` columns.

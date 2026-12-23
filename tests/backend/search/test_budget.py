@@ -102,65 +102,35 @@ def test_pack_skips_zero_share_types():
     assert tokens_used == {"fact": 0, "topic": 0, "event": 0, "message": 2}
 
 
-def test_pack_sorts_globally_and_caps_k():
-    """The packed list is globally sorted by score (not grouped per type) and capped by
-    k; tokens_used reports the returned hits only."""
+def test_pack_sorts_globally_and_caps_each_type():
+    """The packed list is globally sorted by score (not grouped per type) and k caps each
+    type's hits; tokens_used reports the returned hits only."""
     hits = [
         _hit("message", "m one", 0.9, tokens=2),
+        _hit("message", "m two", 0.85, tokens=2),
         _hit("fact", "f one", 0.8, tokens=2),
         _hit("topic", "t one", 0.7, tokens=2),
         _hit("event", "e one", 0.6, tokens=2),
-        _hit("message", "m two", 0.5, tokens=2),
     ]
-    packed, tokens_used = pack_token_budget(
-        hits, token_budget=100, memory_ratio={"message": 0.4, "fact": 0.2, "topic": 0.3, "event": 0.1}, k=3
-    )
-    assert [hit.type for hit in packed] == ["message", "fact", "topic"]
-    assert tokens_used == {"fact": 2, "topic": 2, "event": 0, "message": 2}
+    ratio = {"message": 0.4, "fact": 0.2, "topic": 0.3, "event": 0.1}
+    packed, tokens_used = pack_token_budget(hits, token_budget=100, memory_ratio=ratio, k=1)
+    assert [hit.type for hit in packed] == ["message", "fact", "topic", "event"]
+    assert tokens_used == {"fact": 2, "topic": 2, "event": 2, "message": 2}
+
+    packed, _ = pack_token_budget(hits, token_budget=100, memory_ratio=ratio, k=2)
+    assert [hit.text for hit in packed] == ["m one", "m two", "f one", "t one", "e one"]
 
 
-def test_pack_keeps_a_type_through_the_k_cap():
-    """The k cap must not defeat the ratio: when score order would drop every hit of a
-    positive-share type, its best hit still keeps a slot."""
+def test_pack_caps_each_type_not_the_total():
+    """k is a per-type cap: a type with many high-scoring hits still lets the other types
+    through, and the response may carry more than k hits in total."""
     hits = [_hit("message", f"m{index}", 0.9 - index * 0.01, tokens=2) for index in range(6)]
     hits.append(_hit("fact", "the only fact", 0.1, tokens=2))
 
     packed, tokens_used = pack_token_budget(hits, token_budget=1000, memory_ratio={"message": 0.9, "fact": 0.1}, k=5)
 
-    assert [hit.type for hit in packed] == ["message", "message", "message", "message", "fact"]
+    assert [hit.type for hit in packed] == ["message"] * 5 + ["fact"]
     assert tokens_used["fact"] == 2
-
-
-def test_pack_apportions_k_by_ratio_not_score():
-    """The k cap spreads the slots over the types by ratio: a type whose hits all score
-    below another type's still gets its proportional place, so the caller's mix does not
-    depend on whether the token budget happens to bind."""
-    hits = [_hit("message", f"m{index}", 0.9 - index * 0.01, tokens=2) for index in range(10)]
-    hits += [_hit("fact", f"f{index}", 0.4 - index * 0.01, tokens=2) for index in range(5)]
-    hits += [_hit("topic", f"t{index}", 0.3 - index * 0.01, tokens=2) for index in range(5)]
-    hits += [_hit("event", f"e{index}", 0.2 - index * 0.01, tokens=2) for index in range(5)]
-
-    packed, _ = pack_token_budget(
-        hits,
-        token_budget=1000,
-        memory_ratio={"message": 0.4, "fact": 0.2, "topic": 0.3, "event": 0.1},
-        k=10,
-    )
-
-    counts = {label: sum(hit.type == label for hit in packed) for label in MEMORY_TYPES}
-    assert counts == {"fact": 2, "topic": 3, "event": 1, "message": 4}
-    assert {hit.text for hit in packed} == {
-        "m0",
-        "m1",
-        "m2",
-        "m3",
-        "f0",
-        "f1",
-        "t0",
-        "t1",
-        "t2",
-        "e0",
-    }
 
 
 def test_pack_empty_hits():
