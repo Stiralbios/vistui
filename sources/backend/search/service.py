@@ -36,7 +36,7 @@ from sqlalchemy import Float, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 # Candidates fetched per memory type and per retrieval mode before formula ranking.
-_CANDIDATE_LIMIT = 30
+_CANDIDATE_LIMIT = 50
 
 # Salience used by the formula when the object has no score or the chatgroup ignores salience.
 _NEUTRAL_SALIENCE = 1.0

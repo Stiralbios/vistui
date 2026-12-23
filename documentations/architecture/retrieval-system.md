@@ -120,15 +120,15 @@ top-N candidates per category with a raw BM25 score.
 
 ## Step 5: normalize scores
 
-Before ranking, raw scores are normalized per category to the range `[0, 1]` using the best score in the candidate set for that category and search type.
+Before ranking, the two retrieval channels are mapped to `[0, 1]` so heterogeneous signals
+compare and combine meaningfully. The vector channel is clamped per hit; only BM25 is scaled
+against the query's best hit.
 
-| Score | Normalization |
-|-------|---------------|
-| `vector_score` | `raw_vector_score / max_vector_score_in_category` |
-| `bm25_score` | `raw_bm25_score / max_bm25_score_in_category` |
-| `linked_count` | `raw_linked_count / max_linked_count_in_category` |
-
-This makes heterogeneous search signals comparable and allows the ranking formula to combine them meaningfully.
+| Score | Mapping |
+|-------|---------|
+| `vector_score` | `1 - cosine_distance` clamped to `0..1`: cosine similarity keeps only its non-negative half, so unrelated and opposite vectors both score 0. `NaN`/infinite values (zero vectors) become 0. |
+| `bm25_score` | `raw_bm25_score / max_bm25_score`, clamped to `0..1`; 0 when the query has no lexical match. The maximum is the best raw BM25 hit of the query across every memory type. |
+| `linked_count` | Left raw; the formula's `link_weight` helper maps it to `0.5..1` (logarithmic). |
 
 No recency, message role, or other signals are used unless explicitly added by the user in the custom formula.
 
@@ -148,7 +148,7 @@ lambda vector_score, bm25_score, salience, linked_count: max(
 
 | Variable | Meaning |
 |----------|---------|
-| `vector_score` | Vector similarity normalized to 0..1. |
+| `vector_score` | Cosine similarity (`1 - cosine distance`) clamped to 0..1. |
 | `bm25_score` | BM25 relevance normalized to 0..1 against the best hit of the query. |
 | `salience` | Candidate's stored `salience_score` in [0, 1]. Rows without one (not scored yet, or a chatgroup with `use_salience` false) get the neutral 1.0. |
 | `linked_count` | Number of messages linked to the candidate (events, topics, facts) or 1 for raw messages. |
@@ -221,6 +221,10 @@ hits — each carrying its token estimate — plus the bookkeeping: the effectiv
 
 ## Changelog
 
+- 2026-12-21: Corrected the score-normalization section to match the code: `vector_score` is
+  `1 - cosine_distance` clamped to `0..1` (not scaled by the candidate maximum), `bm25_score`
+  is scaled against the query's best BM25 hit across all memory types, and `linked_count` is
+  passed raw to the formula, whose `link_weight` helper applies the curve.
 - 2026-11-21: Token-budget packing implemented as designed here, with the as-built
   details: the ratio comes from one decision-model choice question (probabilities =
   distribution) for chatgroups opting in via `use_llm_memory_ratio`, the `token_budget`
