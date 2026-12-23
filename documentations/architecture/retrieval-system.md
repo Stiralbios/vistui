@@ -184,10 +184,12 @@ Packing algorithm:
    3. The single best hit of a type with a positive share is always included, even
       when it alone exceeds the share — a tiny budget must not silence a whole memory
       type. This is the only way a type overshoots its share.
-2. Re-sort the packed hits globally by score and cap the list at `k` (default 20). The
-   best hit of each type keeps a slot when the score cut would drop it, so `k` cannot
-   silence a type the ratio budgets for; when `k` is smaller than the number of types,
-   only the best-scoring reservations fit.
+2. Re-sort the selected hits globally by score and cap the list at `k` (default 20),
+   apportioning the `k` slots by the same ratio: every type keeps at least its best hit,
+   and the remaining slots go to the types furthest below their proportional share. A
+   score-only cut would hand every extra slot to whichever type ranks highest and make
+   the ratio meaningless as soon as `k` binds before the token budget. When `k` is smaller
+   than the number of types, only the types with the best hit fit.
 3. Sum the used tokens per type over the returned hits.
 
 ### Token estimation
@@ -224,9 +226,10 @@ hits — each carrying its token estimate — plus the bookkeeping: the effectiv
 
 ## Changelog
 
-- 2026-12-21: The `k` cap keeps the best hit of each type with a positive share instead of
-  cutting purely by score: a fact or topic ratio above zero now always yields at least one hit
-  when the type has candidates, even when `k` messages outscore it.
+- 2026-12-21: The `k` cap apportions its slots by the memory ratio instead of cutting purely
+  by score: each type keeps at least its best hit, and the extra slots go to the types furthest
+  below their proportional share. The ratio now shapes the returned mix even when `k` binds
+  before the token budget.
 - 2026-12-21: Corrected the score-normalization section to match the code: `vector_score` is
   `1 - cosine_distance` clamped to `0..1` (not scaled by the candidate maximum), `bm25_score`
   is scaled against the query's best BM25 hit across all memory types, and `linked_count` is

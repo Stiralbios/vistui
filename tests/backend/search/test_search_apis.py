@@ -452,7 +452,9 @@ async def test_search_endpoint_survives_query_syntax(client: AsyncClient):
         headers={"Authorization": f"Bearer {token}"},
     )
     assert response.status_code == 200
-    assert len([hit for hit in response.json()["hits"] if hit["type"] == "message"]) == 10
+    # The message share of k (0.4 * 20) caps how many messages fit, but the lexical
+    # match still surfaces.
+    assert any("hiking" in hit["text"] for hit in response.json()["hits"] if hit["type"] == "message")
 
     # Blank queries never reach the parser.
     for q in ["", "   "]:

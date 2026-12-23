@@ -567,10 +567,11 @@ Response:
 }
 ```
 
-- `hits` is sorted by descending `score`, capped by `k`. The best hit of each memory
-  type with a positive share of the ratio keeps a slot when the score cap would drop it,
-  so a type the caller budgeted for never disappears; when `k` is smaller than the number
-  of such types, only the best-scoring reservations fit.
+- `hits` is sorted by descending `score`, capped by `k`. The `k` slots are apportioned
+  by the memory ratio, not by score alone: each memory type with a positive share keeps at
+  least its best hit, and the remaining slots go to the types furthest below their
+  proportional share. When `k` is smaller than the number of such types, only the types
+  with the best hit fit.
 - `timestamp` is when the memory entered the story: the message's creation time for a
   `message` hit, `start_at` for an `event`, `topic` or `fact` (the moment of its first
   message). A client that composes a prompt dates its lines with it.
@@ -701,6 +702,9 @@ cope with them. They are candidates for a later revision of the API.
 
 ## Changelog
 
+- 2026-12-21: The search `k` cap apportions its slots by the memory ratio, so the requested
+  mix holds even when the token budget is not exhausted (each type with a positive share keeps
+  at least its best hit).
 - 2026-12-21: Search accepts `exclude_last_messages`: the N newest messages of the ChatGroup are
   left out of the `message` candidates, sparing the exchanges already sent as context. Events,
   topics and facts are unaffected.

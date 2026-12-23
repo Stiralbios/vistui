@@ -131,6 +131,38 @@ def test_pack_keeps_a_type_through_the_k_cap():
     assert tokens_used["fact"] == 2
 
 
+def test_pack_apportions_k_by_ratio_not_score():
+    """The k cap spreads the slots over the types by ratio: a type whose hits all score
+    below another type's still gets its proportional place, so the caller's mix does not
+    depend on whether the token budget happens to bind."""
+    hits = [_hit("message", f"m{index}", 0.9 - index * 0.01, tokens=2) for index in range(10)]
+    hits += [_hit("fact", f"f{index}", 0.4 - index * 0.01, tokens=2) for index in range(5)]
+    hits += [_hit("topic", f"t{index}", 0.3 - index * 0.01, tokens=2) for index in range(5)]
+    hits += [_hit("event", f"e{index}", 0.2 - index * 0.01, tokens=2) for index in range(5)]
+
+    packed, _ = pack_token_budget(
+        hits,
+        token_budget=1000,
+        memory_ratio={"message": 0.4, "fact": 0.2, "topic": 0.3, "event": 0.1},
+        k=10,
+    )
+
+    counts = {label: sum(hit.type == label for hit in packed) for label in MEMORY_TYPES}
+    assert counts == {"fact": 2, "topic": 3, "event": 1, "message": 4}
+    assert {hit.text for hit in packed} == {
+        "m0",
+        "m1",
+        "m2",
+        "m3",
+        "f0",
+        "f1",
+        "t0",
+        "t1",
+        "t2",
+        "e0",
+    }
+
+
 def test_pack_empty_hits():
     packed, tokens_used = pack_token_budget([], token_budget=100, memory_ratio=dict.fromkeys(MEMORY_TYPES, 0.25), k=5)
     assert packed == []
