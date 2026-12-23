@@ -567,7 +567,10 @@ Response:
 }
 ```
 
-- `hits` is sorted by descending `score`, capped by `k`.
+- `hits` is sorted by descending `score`, capped by `k`. The best hit of each memory
+  type with a positive share of the ratio keeps a slot when the score cap would drop it,
+  so a type the caller budgeted for never disappears; when `k` is smaller than the number
+  of such types, only the best-scoring reservations fit.
 - `timestamp` is when the memory entered the story: the message's creation time for a
   `message` hit, `start_at` for an `event`, `topic` or `fact` (the moment of its first
   message). A client that composes a prompt dates its lines with it.

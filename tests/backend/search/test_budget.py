@@ -119,6 +119,18 @@ def test_pack_sorts_globally_and_caps_k():
     assert tokens_used == {"fact": 2, "topic": 2, "event": 0, "message": 2}
 
 
+def test_pack_keeps_a_type_through_the_k_cap():
+    """The k cap must not defeat the ratio: when score order would drop every hit of a
+    positive-share type, its best hit still keeps a slot."""
+    hits = [_hit("message", f"m{index}", 0.9 - index * 0.01, tokens=2) for index in range(6)]
+    hits.append(_hit("fact", "the only fact", 0.1, tokens=2))
+
+    packed, tokens_used = pack_token_budget(hits, token_budget=1000, memory_ratio={"message": 0.9, "fact": 0.1}, k=5)
+
+    assert [hit.type for hit in packed] == ["message", "message", "message", "message", "fact"]
+    assert tokens_used["fact"] == 2
+
+
 def test_pack_empty_hits():
     packed, tokens_used = pack_token_budget([], token_budget=100, memory_ratio=dict.fromkeys(MEMORY_TYPES, 0.25), k=5)
     assert packed == []

@@ -88,9 +88,9 @@ def pack_token_budget(
 
     `memory_ratio` maps memory types to fractions of the budget (a type absent from
     the map gets no share). The returned list is globally sorted by score and capped
-    by k; `tokens_used` reports the whitespace token count of the returned hits per
-    type. The single best hit of a type with a positive share is always included,
-    even when it alone exceeds the share.
+    by k; `tokens_used` reports the token count of the returned hits per type. The
+    single best hit of a type with a positive share is always included, even when it
+    alone exceeds the share, and the k cap keeps it when score order would drop it.
     """
     if token_budget < 1:
         raise ValueError(f"token_budget must be positive, got {token_budget}")
@@ -108,6 +108,28 @@ def pack_token_budget(
             remaining -= hit.tokens
 
     packed.sort(key=lambda hit: hit.score, reverse=True)
-    packed = packed[:k]
+    packed = _cap_keeping_best_per_type(packed, k)
     tokens_used = {label: sum(hit.tokens for hit in packed if hit.type == label) for label in MEMORY_TYPES}
     return packed, tokens_used
+
+
+def _cap_keeping_best_per_type(packed: list[SearchHit], k: int) -> list[SearchHit]:
+    """Cap the packed hits at `k` without dropping every hit of a type.
+
+    A type's best hit was packed even when it alone exceeded the share; a pure score
+    cut would still evict it when k candidates of other types score higher, making the
+    caller's ratio meaningless. The best hit of each type therefore keeps a slot, and
+    the remaining slots go to the highest-scoring hits. When k is smaller than the
+    number of types, only the best-scoring reservations fit.
+    """
+    if len(packed) <= k:
+        return packed
+    reserved: dict[str, SearchHit] = {}
+    for hit in packed:
+        reserved.setdefault(hit.type, hit)
+    mandatory = sorted(reserved.values(), key=lambda hit: hit.score, reverse=True)[:k]
+    chosen = {id(hit) for hit in mandatory}
+    room = k - len(mandatory)
+    if room > 0:
+        mandatory.extend([hit for hit in packed if id(hit) not in chosen][:room])
+    return sorted(mandatory, key=lambda hit: hit.score, reverse=True)
